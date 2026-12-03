@@ -1,7 +1,6 @@
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
-/// RUC data structure matching PeruAPI.com response
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RucData {
     pub ruc: String,
@@ -17,11 +16,10 @@ pub struct RucData {
     pub mensaje: String,
 }
 
-/// DNI data structure matching PeruAPI.com response
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DniData {
     pub dni: String,
-    pub cliente: String, // El API devuelve "cliente"
+    pub cliente: String, // the API returns the full name as "cliente"
     #[serde(default)]
     pub nombres: String,
     #[serde(default)]
@@ -50,14 +48,16 @@ impl std::fmt::Display for ApiPeruError {
             ApiPeruError::NetworkError(msg) => write!(f, "Error de red: {}", msg),
             ApiPeruError::ApiError(msg) => write!(f, "Error de API: {}", msg),
             ApiPeruError::NotFound => write!(f, "Documento no encontrado"),
-            ApiPeruError::MissingApiKey => write!(f, "API Key no configurada. Configure su API Key en Configuración."),
+            ApiPeruError::MissingApiKey => write!(
+                f,
+                "API Key no configurada. Configure su API Key en Configuración."
+            ),
         }
     }
 }
 
 impl std::error::Error for ApiPeruError {}
 
-/// Validates if a RUC is structurally valid (11 digits)
 fn validate_ruc(ruc: &str) -> Result<(), ApiPeruError> {
     if ruc.len() != 11 {
         return Err(ApiPeruError::InvalidDocument);
@@ -68,7 +68,6 @@ fn validate_ruc(ruc: &str) -> Result<(), ApiPeruError> {
     Ok(())
 }
 
-/// Validates if a DNI is structurally valid (8 digits)
 fn validate_dni(dni: &str) -> Result<(), ApiPeruError> {
     if dni.len() != 8 {
         return Err(ApiPeruError::InvalidDocument);
@@ -79,22 +78,17 @@ fn validate_dni(dni: &str) -> Result<(), ApiPeruError> {
     Ok(())
 }
 
-/// Fetches RUC data from peruapi.com
 pub fn lookup_ruc(ruc: &str, api_key: &str) -> Result<RucData, ApiPeruError> {
-    // Validate RUC format
     validate_ruc(ruc)?;
 
-    // Check if API key is provided
     if api_key.is_empty() {
         return Err(ApiPeruError::MissingApiKey);
     }
 
-    // Create HTTP client
     let client = Client::builder()
         .build()
         .map_err(|e| ApiPeruError::NetworkError(e.to_string()))?;
 
-    // Make GET request to peruapi.com with api_token query parameter
     let url = format!("https://peruapi.com/api/ruc/{}?api_token={}", ruc, api_key);
 
     let response = client
@@ -102,10 +96,8 @@ pub fn lookup_ruc(ruc: &str, api_key: &str) -> Result<RucData, ApiPeruError> {
         .send()
         .map_err(|e| ApiPeruError::NetworkError(e.to_string()))?;
 
-    // Check if request was successful
     let status = response.status();
 
-    // Get response text first for debugging
     let response_text = response
         .text()
         .map_err(|e| ApiPeruError::NetworkError(format!("Error al leer respuesta: {}", e)))?;
@@ -121,38 +113,34 @@ pub fn lookup_ruc(ruc: &str, api_key: &str) -> Result<RucData, ApiPeruError> {
         )));
     }
 
-    // Parse JSON response
-    let ruc_data: RucData = serde_json::from_str(&response_text)
-        .map_err(|e| ApiPeruError::ApiError(format!("Error al parsear JSON: {}. Response: {}", e, response_text)))?;
+    let ruc_data: RucData = serde_json::from_str(&response_text).map_err(|e| {
+        ApiPeruError::ApiError(format!(
+            "Error al parsear JSON: {}. Response: {}",
+            e, response_text
+        ))
+    })?;
 
-    // Check if API returned an error code
     if !ruc_data.code.is_empty() && ruc_data.code != "200" {
         return Err(ApiPeruError::ApiError(format!(
             "API Error {}: {}",
-            ruc_data.code,
-            ruc_data.mensaje
+            ruc_data.code, ruc_data.mensaje
         )));
     }
 
     Ok(ruc_data)
 }
 
-/// Fetches DNI data from peruapi.com
 pub fn lookup_dni(dni: &str, api_key: &str) -> Result<DniData, ApiPeruError> {
-    // Validate DNI format
     validate_dni(dni)?;
 
-    // Check if API key is provided
     if api_key.is_empty() {
         return Err(ApiPeruError::MissingApiKey);
     }
 
-    // Create HTTP client
     let client = Client::builder()
         .build()
         .map_err(|e| ApiPeruError::NetworkError(e.to_string()))?;
 
-    // Make GET request to peruapi.com with api_token query parameter
     let url = format!("https://peruapi.com/api/dni/{}?api_token={}", dni, api_key);
 
     let response = client
@@ -160,10 +148,8 @@ pub fn lookup_dni(dni: &str, api_key: &str) -> Result<DniData, ApiPeruError> {
         .send()
         .map_err(|e| ApiPeruError::NetworkError(e.to_string()))?;
 
-    // Check if request was successful
     let status = response.status();
 
-    // Get response text first for debugging
     let response_text = response
         .text()
         .map_err(|e| ApiPeruError::NetworkError(format!("Error al leer respuesta: {}", e)))?;
@@ -179,16 +165,17 @@ pub fn lookup_dni(dni: &str, api_key: &str) -> Result<DniData, ApiPeruError> {
         )));
     }
 
-    // Parse JSON response
-    let dni_data: DniData = serde_json::from_str(&response_text)
-        .map_err(|e| ApiPeruError::ApiError(format!("Error al parsear JSON: {}. Response: {}", e, response_text)))?;
+    let dni_data: DniData = serde_json::from_str(&response_text).map_err(|e| {
+        ApiPeruError::ApiError(format!(
+            "Error al parsear JSON: {}. Response: {}",
+            e, response_text
+        ))
+    })?;
 
-    // Check if API returned an error code
     if !dni_data.code.is_empty() && dni_data.code != "200" {
         return Err(ApiPeruError::ApiError(format!(
             "API Error {}: {}",
-            dni_data.code,
-            dni_data.mensaje
+            dni_data.code, dni_data.mensaje
         )));
     }
 

@@ -2,9 +2,22 @@ import '@testing-library/jest-dom/vitest';
 import { vi } from 'vitest';
 import { __dbMockInternals } from './helpers/db';
 
-// =====================================================================
-// Tauri Plugin SQL — every test routes through ./helpers/db state.
-// =====================================================================
+// Node 25+ has its own localStorage global, empty without --localstorage-file, and it hides happy-dom's.
+if (typeof globalThis.localStorage?.clear !== 'function') {
+  const items = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return items.size;
+    },
+    clear: () => items.clear(),
+    getItem: (key) => items.get(key) ?? null,
+    key: (index) => [...items.keys()][index] ?? null,
+    removeItem: (key) => void items.delete(key),
+    setItem: (key, value) => void items.set(key, String(value))
+  };
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true });
+}
+
 vi.mock('@tauri-apps/plugin-sql', () => ({
   default: {
     load: vi.fn(async () => ({
@@ -15,9 +28,6 @@ vi.mock('@tauri-apps/plugin-sql', () => ({
   }
 }));
 
-// =====================================================================
-// Other Tauri plugins — neutral stubs.
-// =====================================================================
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async () => null),
   convertFileSrc: (p: string) => p
@@ -63,7 +73,7 @@ vi.mock('@tauri-apps/plugin-process', () => ({
 }));
 
 vi.mock('@tauri-apps/plugin-updater', () => ({
-  check: vi.fn(async () => null) // por defecto: no hay update — el dialog no aparece
+  check: vi.fn(async () => null) // no update by default, so the dialog stays hidden
 }));
 
 vi.mock('@tauri-apps/api/app', () => ({
@@ -76,8 +86,7 @@ vi.mock('@tauri-apps/plugin-shell', () => ({
 }));
 
 vi.mock('@tauri-apps/plugin-store', () => {
-  // Stub en memoria del KV store. Cada `load(file)` devuelve la misma instancia
-  // dentro de un mismo test (suficiente para los flows de secret-storage).
+  // In-memory KV store; `load(file)` returns the same data within a test.
   const stores = new Map<string, Map<string, unknown>>();
   return {
     load: vi.fn(async (file: string) => {
@@ -97,9 +106,6 @@ vi.mock('@tauri-apps/plugin-store', () => {
   };
 });
 
-// =====================================================================
-// Silence the logger's stderr in tests (production code uses console).
-// =====================================================================
 const originalError = console.error;
 const originalWarn = console.warn;
 console.error = (...args: unknown[]) => {
