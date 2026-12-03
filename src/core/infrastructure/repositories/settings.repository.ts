@@ -2,15 +2,15 @@ import { DatabaseService } from '../database/database.service';
 import type { SettingsRepository as SettingsRepositoryContract } from '@/core/domain/repositories';
 import { encryptSecret, decryptSecret, isEncrypted } from '@/shared/lib/crypto/secret-storage';
 
-/**
- * Settings Repository (SQLite Implementation)
- * Handles all database operations for application settings
- *
- * Implements the SettingsRepository contract defined in the domain layer.
- * Manages key-value pairs stored in the app_settings table.
- * This allows switching between different data sources (SQLite, REST API, etc.)
- * without changing the application code.
- */
+const API_KEY = 'peru_api_key';
+const API_KEY_VERIFIED_AT = 'peru_api_key_verified_at';
+
+// Dev-only (`pnpm tauri dev`): test key from the local development env file. Vite does not read it
+// for production builds and `DEV` is false there, so the key never reaches the installer.
+function devApiKey(): string | null {
+  return import.meta.env.DEV ? import.meta.env.VITE_PERU_API_KEY?.trim() || null : null;
+}
+
 export class SettingsRepository implements SettingsRepositoryContract {
   private db: DatabaseService;
 
@@ -18,20 +18,12 @@ export class SettingsRepository implements SettingsRepositoryContract {
     this.db = DatabaseService.getInstance();
   }
 
-  /**
-   * Gets a setting value by key
-   * Returns null if the setting doesn't exist
-   */
   async get(key: string): Promise<string | null> {
     const results = await this.db.select<{ value: string }>(`SELECT value FROM app_settings WHERE key = ?`, [key]);
 
     return results.length > 0 ? results[0].value : null;
   }
 
-  /**
-   * Sets a setting value (creates or updates)
-   * Uses INSERT OR REPLACE to handle both cases
-   */
   async set(key: string, value: string): Promise<void> {
     await this.db.execute(
       `INSERT OR REPLACE INTO app_settings (key, value, updated_at)
@@ -40,16 +32,11 @@ export class SettingsRepository implements SettingsRepositoryContract {
     );
   }
 
-  /**
-   * Deletes a setting by key
-   */
   async delete(key: string): Promise<void> {
     await this.db.execute(`DELETE FROM app_settings WHERE key = ?`, [key]);
+    if (key === API_KEY) await this.clearApiKeyVerified();
   }
 
-  /**
-   * Gets all settings as a key-value object
-   */
   async getAll(): Promise<Record<string, string>> {
     const results = await this.db.select<{ key: string; value: string }>(`SELECT key, value FROM app_settings`);
 
@@ -61,38 +48,40 @@ export class SettingsRepository implements SettingsRepositoryContract {
     return settings;
   }
 
-  // ============================================================================
-  // Convenience methods for specific settings
-  // ============================================================================
-
-  /**
-   * Obtiene la API key de PeruAPI ya descifrada. Si encontramos un valor en
-   * plaintext (instalación previa a esta encripción), lo re-guardamos cifrado
-   * de manera transparente — el usuario no nota nada.
-   *
-   * Ver `secret-storage.ts` para el modelo de amenaza concreto.
-   */
+  // Returns the decrypted PeruAPI key. A legacy plaintext value (installs predating encryption) is
+  // transparently re-saved encrypted. See `secret-storage.ts` for the threat model.
   async getApiKey(): Promise<string | null> {
-    const stored = await this.get('peru_api_key');
-    if (!stored) return null;
+    const stored = await this.get(API_KEY);
+    if (!stored) return devApiKey();
     const plaintext = await decryptSecret(stored);
-    // Migración perezosa: si lo que leímos era plaintext legacy, lo re-encriptamos.
     if (!isEncrypted(stored) && plaintext) {
       const reEncrypted = await encryptSecret(plaintext);
-      await this.set('peru_api_key', reEncrypted);
+      await this.set(API_KEY, reEncrypted);
     }
     return plaintext;
   }
 
-  /**
-   * Guarda la API key encriptada con AES-GCM. La KEK vive fuera del .sqlite
-   * (ver `secret-storage.ts`).
-   */
+  // Stored encrypted with AES-GCM. The KEK lives outside the .sqlite (see `secret-storage.ts`).
   async setApiKey(apiKey: string): Promise<void> {
     if (!apiKey || apiKey.trim() === '') {
       throw new Error('API Key no puede estar vacía');
     }
     const encrypted = await encryptSecret(apiKey.trim());
-    await this.set('peru_api_key', encrypted);
+    await this.set(API_KEY, encrypted);
+    await this.clearApiKeyVerified();
+  }
+
+  async getApiKeyVerifiedAt(): Promise<string | null> {
+    return this.get(API_KEY_VERIFIED_AT);
+  }
+
+  async markApiKeyVerified(at: Date = new Date()): Promise<string> {
+    const iso = at.toISOString();
+    await this.set(API_KEY_VERIFIED_AT, iso);
+    return iso;
+  }
+
+  async clearApiKeyVerified(): Promise<void> {
+    await this.db.execute(`DELETE FROM app_settings WHERE key = ?`, [API_KEY_VERIFIED_AT]);
   }
 }

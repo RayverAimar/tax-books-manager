@@ -1,13 +1,3 @@
-/**
- * Database migrations - SUNAT Compliant Schema
- *
- * This file contains a single unified migration that creates the complete database schema
- * with field names that match the TypeScript interfaces (in snake_case format).
- *
- * All column names are derived directly from the SalesInvoice and PurchaseInvoice interfaces
- * to ensure perfect consistency between TypeScript types and database schema.
- */
-
 export interface Migration {
   version: number;
   name: string;
@@ -361,6 +351,50 @@ export const migrations: Migration[] = [
         ON export_history(company_id, type, period, created_at DESC);
 
       INSERT OR REPLACE INTO app_settings (key, value) VALUES ('schema_version', '003');
+    `
+  },
+  {
+    version: 3,
+    name: 'export_history_zip_xlsx',
+    sql: `
+      -- SQLite no permite cambiar un CHECK: se reconstruye la tabla para aceptar zip y xlsx.
+      CREATE TABLE export_history_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        company_id INTEGER NOT NULL,
+        type TEXT NOT NULL CHECK(type IN ('sales', 'purchases')),
+        period TEXT NOT NULL CHECK(length(period) = 6),
+        format TEXT NOT NULL CHECK(format IN ('csv', 'txt', 'zip', 'xlsx')),
+        opportunity TEXT,
+        correlative TEXT,
+        record_count INTEGER NOT NULL,
+        file_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        file_hash TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+      );
+
+      INSERT INTO export_history_new SELECT * FROM export_history;
+      DROP TABLE export_history;
+      ALTER TABLE export_history_new RENAME TO export_history;
+
+      CREATE INDEX IF NOT EXISTS idx_export_history_lookup
+        ON export_history(company_id, type, period, created_at DESC);
+    `
+  },
+  {
+    version: 4,
+    name: 'periods_sire_check',
+    sql: `
+      -- When the month was declared, and the summary of the last check against what SIRE registered.
+      ALTER TABLE periods ADD COLUMN declared_at DATETIME;
+      ALTER TABLE periods ADD COLUMN sire_checked_at DATETIME;
+      ALTER TABLE periods ADD COLUMN sire_file_name TEXT;
+      ALTER TABLE periods ADD COLUMN sire_record_count INTEGER;
+      ALTER TABLE periods ADD COLUMN sire_total_amount REAL;
+      ALTER TABLE periods ADD COLUMN sire_pending INTEGER;
+
+      UPDATE periods SET declared_at = updated_at WHERE declared = 1;
     `
   }
 ];

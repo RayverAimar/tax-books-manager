@@ -1,16 +1,3 @@
-/**
- * Validador SIRE parity-with-PVSIRE.
- *
- * Cada función porta la lógica EXACTA de su contraparte Java en
- * ValidacionParametricoRVIE.java / ValidacionParametricoRCE.java (PVSIRE 1.7.0).
- *
- * Reglas (no cambiar la lógica, solo el lenguaje):
- *  - Mismos códigos de retorno (0=OK, 201=vacío, 202=longitud, etc.)
- *  - Mismas listas de tipos / patterns / módulo 11
- *  - Mismas excepciones por tipo de comprobante / doc identidad
- *
- * Si el comportamiento difiere de PVSIRE: es bug acá, no en PVSIRE.
- */
 import {
   PVSIRE_VOUCHER_TYPES_RVIE,
   PVSIRE_VOUCHER_TYPES_INCLUIDOS,
@@ -53,15 +40,10 @@ import { CompanyValidation } from '@/core/domain/entities/company.entity';
 const E = { ...PVSIRE_ERROR_CODES, ...PVSIRE_AMOUNT_ERROR_CODES };
 const ERCE = PVSIRE_RCE_ERROR_CODES;
 
-// ============================================================================
-// Utilitarios (port de pe.gob...util.Utilitario)
-// ============================================================================
-
 export function isNullOrEmpty(s: string | null | undefined): boolean {
   return s === null || s === undefined || s === '';
 }
 
-/** Replica Utilitario.esFechaValida — fecha dd/MM/yyyy válida en calendario */
 export function isValidDate(date: string): boolean {
   if (!PVSIRE_REGEX.FECHA_DDMMYYYY.test(date)) return false;
   const parts = date.split(/[- /.]/);
@@ -71,30 +53,16 @@ export function isValidDate(date: string): boolean {
   return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
-/** Replica Utilitario.esDocumentoValido para RUC (módulo 11) */
 export function isValidRucMod11(ruc: string): boolean {
   return CompanyValidation.isValidRuc(ruc);
 }
 
-/**
- * Replica ValidacionParametricoRVIE.validaExpresion.
- * Mapea clave de pattern a regex y aplica match.
- */
 export function validaExpresion(value: string, patternKey: string): boolean {
   const re = PVSIRE_SERIE_PATTERNS[patternKey];
   if (!re) return false;
   return re.test(value);
 }
 
-/**
- * Replica ValidacionParametricoRVIE.validarDecimales.
- * Patrones del JAR (líneas 89-93):
- *  - tipo 1 POSNEG_NUMBER: -?\d{1,12}\.\d{1,2}  (1-2 decimales OBLIGATORIO)
- *  - tipo 2 NEG_NUMBER: -\d{1,12}([\.]\d{1,2})?
- *  - tipo 3 POS_NUMBER: \d{1,12}([\.]\d{1,2})?
- *  - tipo 4 NUMBER_TC: \d{1}([\.]\d{1,3})?  (tipo de cambio)
- *  - tipo 5 POSNEG_NUMBER_ENTERO: -?\d{1,12}([\.]\d{1,2})?
- */
 export function validarDecimales(numero: string | null, tipoNumerico: number): boolean {
   if (isNullOrEmpty(numero)) return false;
   const patterns: Record<number, RegExp> = {
@@ -109,7 +77,6 @@ export function validarDecimales(numero: string | null, tipoNumerico: number): b
   return re.test(numero!);
 }
 
-/** Replica validarFormatoTipoCambio (línea 1886) — debe ser 1 entero + 3 decimales exactos */
 export function validarFormatoTipoCambio(tipoCambio: string): number {
   if (!/^-?\d+(\.\d+)?$/.test(tipoCambio)) return E.REGEX_FALLA;
   const abs = tipoCambio.replace(/^-/, '');
@@ -119,7 +86,6 @@ export function validarFormatoTipoCambio(tipoCambio: string): number {
   return E.OK;
 }
 
-/** Replica getCodigoTipoDoc — mapea código alfanumérico a índice numérico */
 export function getCodigoTipoDoc(cod: string): number {
   const map: Record<string, number> = {
     '0': 0,
@@ -137,9 +103,6 @@ export function getCodigoTipoDoc(cod: string): number {
   return map[cod] ?? -1;
 }
 
-// ============================================================================
-// validaRucDeclarante (línea 383 RVIE)
-// ============================================================================
 export function validaRucDeclarante(ruc: string | null, NUM_RUC: string): number {
   if (isNullOrEmpty(ruc)) return E.VACIO;
   if (ruc!.length !== 11) return E.LONGITUD_INCORRECTA;
@@ -148,19 +111,13 @@ export function validaRucDeclarante(ruc: string | null, NUM_RUC: string): number
   return E.OK;
 }
 
-// ============================================================================
-// validaIdRazonSocial (línea 399 RVIE)
-// ============================================================================
 export function validaIdRazonSocial(nombre: string | null): number {
   if (isNullOrEmpty(nombre)) return E.VACIO;
   if (nombre!.length > 1500) return E.LONGITUD_INCORRECTA;
-  // REGEX_NOMBRE_RAZONSOCIAL es "^[\\s\\S]*$" (acepta cualquier char, multilínea)
+  // REGEX_NOMBRE_RAZONSOCIAL is "^[\\s\\S]*$" (accepts any char, multiline)
   return E.OK;
 }
 
-// ============================================================================
-// validaPeriodo (línea 412 RVIE)
-// ============================================================================
 export function validaPeriodo(periodo: string | null, PERIODO: string): number {
   if (isNullOrEmpty(periodo)) return E.VACIO;
   if (periodo!.length !== 6) return E.LONGITUD_INCORRECTA;
@@ -169,9 +126,6 @@ export function validaPeriodo(periodo: string | null, PERIODO: string): number {
   return E.OK;
 }
 
-// ============================================================================
-// validaFechaEmision (línea 428 RVIE)
-// ============================================================================
 export function validaFechaEmision(
   fechaEmision: string | null,
   fechaVencimiento: string | null,
@@ -196,7 +150,6 @@ export function validaFechaEmision(
     if (fechaEmi > periodo) return E.FECHA_MAYOR_PERIODO;
   }
 
-  // Validación especial para tipo 14 (recibo servicio público) con fecha vencimiento
   if (!isNullOrEmpty(fechaVencimiento)) {
     if (fechaVencimiento!.length !== 10) return E.OK;
     if (!isValidDate(fechaVencimiento!)) return E.OK;
@@ -210,9 +163,6 @@ export function validaFechaEmision(
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoComprobante (línea 528 RVIE)
-// ============================================================================
 export function validaTipoComprobante(tipoCP: string | null, isIncluido: boolean): number {
   if (isNullOrEmpty(tipoCP)) return E.VACIO;
   if (tipoCP!.length !== 2) return E.LONGITUD_INCORRECTA;
@@ -222,9 +172,6 @@ export function validaTipoComprobante(tipoCP: string | null, isIncluido: boolean
   return E.OK;
 }
 
-// ============================================================================
-// validaNumSerie (línea 547 RVIE)
-// ============================================================================
 export function validaNumSerie(numSerie: string | null, tipoCP: string, isIncluido: boolean): number {
   const tipo = tipoCP === '' ? '-' : tipoCP;
   const esCompro = isIncluido ? PVSIRE_VOUCHER_TYPES_INCLUIDOS.has(tipo) : PVSIRE_VOUCHER_TYPES_RVIE.has(tipo);
@@ -244,9 +191,6 @@ export function validaNumSerie(numSerie: string | null, tipoCP: string, isInclui
   return E.OK;
 }
 
-// ============================================================================
-// validaNumCP (línea 574 RVIE)
-// ============================================================================
 export function validaNumCP(numCP: string | null, numSerie: string, tipoCP: string, isIncluido: boolean): number {
   const tipo = tipoCP === '' ? '-' : tipoCP;
   const esCompro = isIncluido ? PVSIRE_VOUCHER_TYPES_INCLUIDOS.has(tipo) : PVSIRE_VOUCHER_TYPES_RVIE.has(tipo);
@@ -262,21 +206,17 @@ export function validaNumCP(numCP: string | null, numSerie: string, tipoCP: stri
   const lenOk = nr.exactLength ? numCP!.length === nr.maxLength : numCP!.length <= nr.maxLength;
   if (!lenOk) return E.NUMCP_LONGITUD;
 
-  // Caso especial liquidación de compras (04): el regex depende de la serie
+  // Liquidación de compras (04): the regex depends on the series
   if (tipo === PVSIRE_VOUCHER_CODES.LIQUIDACION_COMPRAS) {
     const regexKey = numSerie.startsWith('E') ? 'NUMERICO8' : 'NUMERICO7';
     if (!validaExpresion(numCP!, regexKey)) return E.NUMCP_REGEX;
   } else if (!validaExpresion(numCP!, nr.regexKey)) {
     return E.NUMCP_REGEX;
   }
-  // Si es número entero debe ser mayor a cero
   if (/^\d+$/.test(numCP!) && parseInt(numCP!, 10) <= 0) return E.NUMCP_REGEX;
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoDocIdentidad (línea 638 RVIE)
-// ============================================================================
 export function validaTipoDocIdentidad(
   tipoDocIdentidad: string | null,
   tipoCP: string,
@@ -290,7 +230,7 @@ export function validaTipoDocIdentidad(
   const esCompro = isIncluido ? PVSIRE_VOUCHER_TYPES_INCLUIDOS.has(tipo) : PVSIRE_VOUCHER_TYPES_RVIE.has(tipo);
   if (!esCompro) return E.OK;
 
-  // Lista de tipos donde el doc identidad es opcional (RVIE línea 651-655)
+  // Types where the identity document is optional
   const tipoCP_1 = [
     '00',
     '05',
@@ -345,9 +285,6 @@ export function validaTipoDocIdentidad(
   return E.OK;
 }
 
-// ============================================================================
-// validaNumDocIdentidad (línea 691 RVIE)
-// ============================================================================
 export function validaNumDocIdentidad(
   numDocIdentidad: string | null,
   tipoDocIdentidad: string,
@@ -359,7 +296,6 @@ export function validaNumDocIdentidad(
   if (!esCompro) return E.OK;
 
   if (isNullOrEmpty(tipoDocIdentidad)) {
-    // Sin tipo: solo verificar longitud y alfanumérico
     if (numDocIdentidad && numDocIdentidad.length > 15) return E.LONGITUD_INCORRECTA;
     if (numDocIdentidad && !PVSIRE_REGEX.ALFANUMERICO.test(numDocIdentidad)) return E.REGEX_FALLA;
     return E.OK;
@@ -384,9 +320,6 @@ export function validaNumDocIdentidad(
   return E.OK;
 }
 
-// ============================================================================
-// validaMoneda (línea 1526 RVIE)
-// ============================================================================
 export function validaMoneda(moneda: string | null): number {
   if (isNullOrEmpty(moneda)) return E.VACIO;
   if (moneda!.length !== 3) return E.LONGITUD_INCORRECTA;
@@ -394,9 +327,6 @@ export function validaMoneda(moneda: string | null): number {
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoCambio (línea 1543 RVIE)
-// ============================================================================
 export function validaTipoCambio(tipoCambio: string | null, moneda: string, monedaContabilidad: string): number {
   const monedaVacia = isNullOrEmpty(moneda);
   if (monedaVacia) {
@@ -427,42 +357,11 @@ export function validaTipoCambio(tipoCambio: string | null, moneda: string, mone
   return E.OK;
 }
 
-// ============================================================================
-// Helpers para validación de importes
-// ============================================================================
-
-/**
- * Replica Utilitario.isZeroDecimal — verifica si valor es "0", "0.00", etc.
- *
- * @example
- *   isZeroDecimal("0")     // true
- *   isZeroDecimal("0.00")  // true
- *   isZeroDecimal("0.50")  // false
- *   isZeroDecimal("-0.00") // true
- */
 export function isZeroDecimal(valor: string): boolean {
   const n = parseFloat(valor);
   return !isNaN(n) && n === 0;
 }
 
-/**
- * Replica validarFormatoMonto (línea 1869 RVIE).
- *
- * Valida que el valor cumpla:
- *  - Sea un decimal válido
- *  - Hasta 12 dígitos enteros + hasta 2 decimales (`\d{1,12}.\d{0,2}`)
- *
- * Retorna 0 (OK) o:
- *  - 202: longitud excedida (>12 enteros o >2 decimales)
- *  - 203: no es decimal válido
- *
- * @example
- *   validarFormatoMonto("100.50")           // 0
- *   validarFormatoMonto("1234567890123.45") // 202 (13 enteros)
- *   validarFormatoMonto("100.456")          // 202 (3 decimales)
- *   validarFormatoMonto("abc")              // 203
- *   validarFormatoMonto("-100.50")          // 0 (acepta negativos)
- */
 export function validarFormatoMonto(valor: string): number {
   if (!/^-?\d+(\.\d+)?$/.test(valor)) return E.REGEX_FALLA;
   const abs = valor.replace(/^-/, '');
@@ -473,51 +372,12 @@ export function validarFormatoMonto(valor: string): number {
   return E.OK;
 }
 
-/**
- * Categoría de validación de monto. Determina el régimen aplicable según tipo CP:
- *  - NC (07, 87): Nota de Crédito/Débito — acepta solo negativos o cero
- *  - NC_BASICA (07): Solo NC — usado por validaValorOtrosTributos
- *  - SERVICIO_PUB (14, 36): Recibos servicio público — acepta posneg
- *  - POSITIVO: Resto — solo positivos
- *
- * Helper interno: aplica la lógica de longitud `>15 chars` (`>16` si negativo).
- * PVSIRE permite hasta 15 chars en monto positivo, 16 si negativo (1 char extra para el signo).
- */
 function checkLongitudMonto(valor: string): boolean {
   const isNeg = valor.startsWith('-');
   return (!isNeg && valor.length > 15) || (isNeg && valor.length > 16);
 }
 
-/**
- * Patrón estándar de validación de importes (replicado de 9 funciones idénticas en PVSIRE).
- *
- * Lógica:
- *  1. Si tipo CP en lista (LISTA_COMPROBANTES) y no vacío:
- *     - Valor vacío → 201
- *     - Si NC (07/87) o NC_BASICA (07): admite negativos; cero → OK; no-cero inválido → 221
- *     - Si servicio público (14/36): admite posneg con/sin decimales (tipo 5)
- *     - Resto: solo positivos (tipo 3) — si no → 220
- *  2. Si tipo CP NO en lista:
- *     - Valor vacío → 201
- *     - validarFormatoMonto → si OK, retorna 0
- *
- * @param valor   String del monto a validar (ej. "100.50", "-50.00", "0", "")
- * @param tipoCP  Código del tipo de comprobante (ej. "01" factura, "07" NC)
- * @param ncFlags  Flags para personalizar (algunos validators usan NC_BASICA en vez de NC, etc.)
- *
- * @example
- *   // BI Gravada en una factura (01) con valor positivo → OK
- *   validarMontoEstandar("100.00", "01")     // 0
- *
- *   // BI Gravada en una factura (01) con valor negativo → 220 (debe ser positivo)
- *   validarMontoEstandar("-100.00", "01")    // 220
- *
- *   // BI Gravada en una NC (07) con valor negativo → OK
- *   validarMontoEstandar("-100.00", "07")    // 0
- *
- *   // BI Gravada en recibo servicio público (14) con valor negativo → OK (admite posneg)
- *   validarMontoEstandar("-100.00", "14")    // 0
- */
+// Shared by 9 identical PVSIRE amount validators. PVSIRE allows up to 15 chars, 16 if negative (sign).
 function validarMontoEstandar(
   valor: string | null,
   tipoCP: string,
@@ -537,7 +397,6 @@ function validarMontoEstandar(
 
   if (isNullOrEmpty(valor)) return E.VACIO;
 
-  // NC: admite negativos (decimal tipo 2); cero permitido
   if (ncFlags.nc.has(tipoCP)) {
     if (checkLongitudMonto(valor!)) return E.LONGITUD_INCORRECTA;
     const v = validarFormatoMonto(valor!);
@@ -547,7 +406,6 @@ function validarMontoEstandar(
     return E.OK;
   }
 
-  // Servicio público (14/36): admite posneg con/sin decimales (tipo 5)
   if (checkLongitudMonto(valor!)) return E.LONGITUD_INCORRECTA;
   const v = validarFormatoMonto(valor!);
   if (v > 0) return v;
@@ -555,66 +413,37 @@ function validarMontoEstandar(
     if (validarDecimales(valor, 5)) return E.OK;
     return E.REGEX_FALLA;
   }
-  // Resto: solo positivos (tipo 3)
   if (validarDecimales(valor, 3)) return E.OK;
   return E.VALOR_DEBE_SER_POSITIVO;
 }
 
-// ============================================================================
-// validaValorMtoExonerado (línea 1135 RVIE)
-// Monto Exonerado del IGV. Patrón estándar.
-// ============================================================================
 export function validaValorMtoExonerado(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorMtoInafecto (línea 1185 RVIE)
-// Monto Inafecto al IGV. Patrón estándar.
-// ============================================================================
 export function validaValorMtoInafecto(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorISC (línea 1235 RVIE)
-// Impuesto Selectivo al Consumo. Patrón estándar.
-// ============================================================================
 export function validaValorISC(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorBIGravIVAP (línea 1285 RVIE)
-// Base Imponible gravada con IVAP. Patrón estándar.
-// ============================================================================
 export function validaValorBIGravIVAP(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorIVAP (línea 1335 RVIE)
-// Impuesto a la Venta de Arroz Pilado. Patrón estándar.
-// ============================================================================
 export function validaValorIVAP(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorICBPER (línea 1385 RVIE)
-// Impuesto al Consumo de Bolsas de Plástico. Patrón estándar.
-// ============================================================================
 export function validaValorICBPER(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorOtrosTributos (línea 1435 RVIE)
-// Otros Tributos. VARIANTE: NC sin 87 (NC_BASICA), siempre acepta posneg si no es NC.
-// ============================================================================
+// Variant: uses NC_BASICA (07 only); anything else always accepts positive and negative.
 export function validaValorOtrosTributos(valor: string | null, tipoCP: string): number {
-  // Variante: usa NC_BASICA (solo 07), y resto siempre acepta posneg (tipo 5).
-  // Inline implementation porque la lógica final difiere del helper estándar.
+  // Inlined because the final logic differs from the standard helper.
   const enLista = PVSIRE_VOUCHER_TYPES_RVIE.has(tipoCP) && !isNullOrEmpty(tipoCP);
   if (!enLista) {
     if (isNullOrEmpty(valor)) return E.VACIO;
@@ -639,26 +468,15 @@ export function validaValorOtrosTributos(valor: string | null, tipoCP: string): 
   return E.REGEX_FALLA;
 }
 
-// ============================================================================
-// validaValorTotalCP (línea 1480 RVIE)
-// Total del Comprobante de Pago. Patrón estándar.
-// ============================================================================
 export function validaValorTotalCP(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorFacturadoExportacion (línea 777 RVIE)
-// Valor Facturado de Exportación. Patrón estándar.
-// ============================================================================
 export function validaValorFacturadoExportacion(valor: string | null, tipoCP: string): number {
   return validarMontoEstandar(valor, tipoCP);
 }
 
-// ============================================================================
-// validaValorBIGravada (línea 826 RVIE)
-// Base Imponible Gravada. VARIANTE: si NC y valor no-cero → exige fechaEmisionMod (230)
-// ============================================================================
+// Variant: for NC with a non-zero value, fechaEmisionMod is required (230).
 export function validaValorBIGravada(
   valor: string | null,
   tipoCP: string,
@@ -674,9 +492,8 @@ export function validaValorBIGravada(
     return E.OK;
   }
 
-  // Si vacío y NO en NC → retorna 0 (BI puede ir vacía en NC; en factura retorna 201 antes)
   if (isNullOrEmpty(valor)) {
-    return E.OK; // Para BI Gravada el vacío es permitido si no en NC (caso especial del flow)
+    return E.OK; // empty BI Gravada is allowed outside NC
   }
 
   if (PVSIRE_TIPO_CP_NOTA_CREDITO.has(tipoCP)) {
@@ -687,9 +504,7 @@ export function validaValorBIGravada(
       if (!isZeroDecimal(valor!)) return E.VALOR_NO_ES_CERO_NI_VALIDO;
       return E.OK;
     }
-    // Tiene valor no-cero → exige al menos una fecha de emisión de doc modificado
     if (!fechaEmisionMod || fechaEmisionMod.length === 0) return E.NC_SIN_FECHA_EMISION_MOD_BI;
-    // Validar que las fechas modificadas estén dentro del período
     return validarFechasEmisionMod(fechaEmisionMod, PER_PERI_TRIBUTA, E.NC_SIN_FECHA_EMISION_MOD_BI);
   }
   if (checkLongitudMonto(valor!)) return E.LONGITUD_INCORRECTA;
@@ -703,10 +518,7 @@ export function validaValorBIGravada(
   return E.VALOR_DEBE_SER_POSITIVO;
 }
 
-// ============================================================================
-// validaValorIGVIPM (línea 981 RVIE)
-// IGV / Impuesto Promoción Municipal. VARIANTE: si NC y no-cero → fechaEmisionMod (231)
-// ============================================================================
+// Variant: for NC with a non-zero value, fechaEmisionMod is required (231).
 export function validaValorIGVIPM(
   valor: string | null,
   tipoCP: string,
@@ -745,7 +557,6 @@ export function validaValorIGVIPM(
   return E.VALOR_DEBE_SER_POSITIVO;
 }
 
-/** validaValorDsctoBI (línea 908) — idéntico a BIGravada */
 export function validaValorDsctoBI(
   valor: string | null,
   tipoCP: string,
@@ -755,7 +566,6 @@ export function validaValorDsctoBI(
   return validaValorBIGravada(valor, tipoCP, fechaEmisionMod, PER_PERI_TRIBUTA);
 }
 
-/** validaValorDsctoIGVIPM (línea 1061) — idéntico a IGVIPM */
 export function validaValorDsctoIGVIPM(
   valor: string | null,
   tipoCP: string,
@@ -765,10 +575,6 @@ export function validaValorDsctoIGVIPM(
   return validaValorIGVIPM(valor, tipoCP, fechaEmisionMod, PER_PERI_TRIBUTA);
 }
 
-/**
- * Helper: valida que las fechas de emisión del doc modificado estén dentro del período.
- * Retorna 0 (OK) si todas las fechas son válidas y caen en el período, sino errorCode.
- */
 function validarFechasEmisionMod(fechas: string[], PER_PERI_TRIBUTA: string, errorCode: number): number {
   const periodo = parseInt(PER_PERI_TRIBUTA, 10);
   for (const fecha of fechas) {
@@ -782,19 +588,6 @@ function validarFechasEmisionMod(fechas: string[], PER_PERI_TRIBUTA: string, err
   return E.OK;
 }
 
-// ============================================================================
-// validaCLU (línea 1856 RVIE)
-// Campos de Libre Uso (CLU1..CLU39).
-// ============================================================================
-/**
- * Valida un campo CLU (libre uso). Acepta hasta 200 chars sin "|" ni "/".
- *
- * @example
- *   validaCLU("")             // 0 (opcional)
- *   validaCLU("nota interna") // 0
- *   validaCLU("a".repeat(201))// 202 (longitud excedida)
- *   validaCLU("con/slash")    // 203 (carácter prohibido)
- */
 export function validaCLU(clu: string | null): number {
   if (isNullOrEmpty(clu)) return E.OK;
   if (clu!.length > 200) return E.LONGITUD_INCORRECTA;
@@ -802,58 +595,17 @@ export function validaCLU(clu: string | null): number {
   return E.OK;
 }
 
-// ============================================================================
-// validaIdProyecto (línea 1843 RVIE)
-// ID de Proyecto Operadores/Atribución. Formato: "1-XXXXX" o "2-XXXXX"
-// ============================================================================
-/**
- * Valida el ID Proyecto de Operadores/Atribución.
- * Formato: `^[1|2]{1}-[a-zA-Z0-9]{1,48}?$` — un dígito 1 o 2, guión, hasta 48 chars alfanum.
- *
- * @example
- *   validaIdProyecto("")              // 0 (opcional)
- *   validaIdProyecto("1-PROY123")     // 0
- *   validaIdProyecto("2-OP000001")    // 0
- *   validaIdProyecto("3-NOPROYECT")   // 203 (debe iniciar con 1 o 2)
- *   validaIdProyecto("1PROY")         // 203 (falta guión)
- */
 export function validaIdProyecto(idProyecto: string | null): number {
   if (isNullOrEmpty(idProyecto)) return E.OK;
   if (!PVSIRE_REGEX.ID_PROYECTO.test(idProyecto!)) return E.REGEX_FALLA;
   return E.OK;
 }
 
-// ============================================================================
-// VALIDADORES DE DOCUMENTO MODIFICADO (Notas de Crédito/Débito)
-// ============================================================================
-// Las notas de crédito (07/87) y débito (08/88) referencian un comprobante
-// original. Los campos `modifiedVoucher*` deben listar — separados por coma —
-// los datos del doc original al que aplican.
-//
-// PVSIRE valida que listas paralelas (tipoCPMod, fechaEmisionMod, numSerieMod,
-// numCPMod) tengan el mismo length y que cada elemento sea válido.
+// NC/ND reference an original voucher. PVSIRE requires the parallel comma-separated lists
+// (tipoCPMod, fechaEmisionMod, numSerieMod, numCPMod) to have the same length, each item valid.
 
-/** Códigos de tipo CP que son notas (07, 08, 87, 88) — usados en validadores de doc mod */
 const PVSIRE_TIPO_CP_NOTAS = new Set(['07', '08', '87', '88']);
 
-// ============================================================================
-// validaFechaEmisionModUni (línea 1616 RVIE)
-// Valida UNA fecha emisión doc modificado (validador de un elemento individual).
-// ============================================================================
-/**
- * Valida una fecha individual de doc modificado.
- *
- * Reglas:
- *  - Longitud 10 (dd/MM/yyyy) → si no, 202
- *  - Fecha calendario válida → si no, 206
- *  - Si hay fecha emisión, modif. NO puede ser posterior → si lo es, 234
- *  - El mes/año de la fecha modif. NO puede ser posterior al período → si lo es, 208
- *
- * @example
- *   validaFechaEmisionModUni('05/01/2025', '15/01/2025', '202501') // 0
- *   validaFechaEmisionModUni('20/01/2025', '15/01/2025', '202501') // 234 (modif > emisión)
- *   validaFechaEmisionModUni('15/02/2025', '15/01/2025', '202501') // 208 (después del período)
- */
 export function validaFechaEmisionModUni(
   fechaEmisionMod: string,
   fechaEmision: string,
@@ -862,7 +614,6 @@ export function validaFechaEmisionModUni(
   if (fechaEmisionMod.length !== 10) return E.LONGITUD_INCORRECTA;
   if (!isValidDate(fechaEmisionMod)) return E.FECHA_INVALIDA;
 
-  // Si fecha emisión válida, doc modificado debe ser <= a ella
   if (fechaEmision.length === 10 && isValidDate(fechaEmision)) {
     const [d1, m1, y1] = fechaEmision.split('/').map((p) => parseInt(p, 10));
     const [d2, m2, y2] = fechaEmisionMod.split('/').map((p) => parseInt(p, 10));
@@ -878,24 +629,6 @@ export function validaFechaEmisionModUni(
   return E.OK;
 }
 
-// ============================================================================
-// validaFechaEmisionMod (línea 1590 RVIE)
-// Valida la LISTA de fechas (separadas por coma) en NC/ND.
-// ============================================================================
-/**
- * Valida fechas de emisión de docs modificados.
- *
- * Solo aplica si tipoCP es nota (07, 08, 87, 88):
- *  - Vacío → 201 (obligatorio en notas)
- *  - Si fechaEmisionMod tiene valor en CP que NO es nota → 224 (no debería tener)
- *  - Itera cada fecha de la lista y aplica validaFechaEmisionModUni
- *
- * @example
- *   validaFechaEmisionMod('05/01/2025', '15/01/2025', '07', '202501') // 0 (NC con fecha)
- *   validaFechaEmisionMod('', '15/01/2025', '07', '202501')           // 201 (NC requiere fecha)
- *   validaFechaEmisionMod('05/01/2025', '15/01/2025', '01', '202501') // 224 (factura no debe)
- *   validaFechaEmisionMod('05/01/2025,10/01/2025', '15/01/2025', '07', '202501') // 0 (varias)
- */
 export function validaFechaEmisionMod(
   fechaEmisionMod: string,
   fechaEmision: string,
@@ -914,32 +647,12 @@ export function validaFechaEmisionMod(
         if (v > 0) return v;
       }
     } else if (!isNullOrEmpty(fechaEmisionMod)) {
-      // CP que no es nota NO debe tener fechaEmisionMod
       return 224;
     }
   }
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoCpModUni (línea 1678 RVIE)
-// Valida UN tipo CP modificado (validador individual).
-// ============================================================================
-/**
- * Valida un tipo CP modificado individual.
- *
- * Reglas:
- *  - Si está en LISTA_COMPROBANTES o es recibo honorarios (02):
- *    - Vacío → 201
- *    - Longitud != 2 → 202
- *    - No numérico → 203
- *    - Si es 02 (recibo honorarios) o 07 (NC) → 228 (no puede ser nota referenciar otra)
- *    - Si no está en LISTA_PARA_INCLUIDO → 211
- *  - Si NO en lista:
- *    - Longitud != 2 → 202
- *    - No numérico → 203
- *    - No en LISTA_PARA_INCLUIDO → 211
- */
 export function validaTipoCpModUni(tipoCpMod: string): number {
   const tipo = tipoCpMod === '' ? '-' : tipoCpMod;
   if (PVSIRE_VOUCHER_TYPES_RVIE.has(tipo) || tipo === PVSIRE_VOUCHER_CODES.RECIBO_HONORARIOS) {
@@ -947,7 +660,7 @@ export function validaTipoCpModUni(tipoCpMod: string): number {
     if (tipoCpMod.length !== 2) return E.LONGITUD_INCORRECTA;
     if (!PVSIRE_REGEX.TIPO_CP.test(tipoCpMod)) return E.REGEX_FALLA;
     if (tipoCpMod === PVSIRE_VOUCHER_CODES.RECIBO_HONORARIOS || tipoCpMod === PVSIRE_VOUCHER_CODES.NOTA_CREDITO) {
-      return 228; // tipo CP modif. no puede ser 02 o 07
+      return 228;
     }
     if (!PVSIRE_VOUCHER_TYPES_INCLUIDOS.has(tipoCpMod)) return E.TIPO_CP_NO_EN_LISTA;
     return E.OK;
@@ -958,21 +671,6 @@ export function validaTipoCpModUni(tipoCpMod: string): number {
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoCpMod (línea 1648 RVIE)
-// Valida lista de tipos CP modificados, sincronizado con fechaEmisionMod.
-// ============================================================================
-/**
- * Valida una lista de tipos CP modificados (separados por coma).
- *
- * Para NC/ND: itera la lista y valida cada elemento. Además exige misma longitud
- * que la lista de fechas. Si el CP no es nota y tiene valor → 224.
- *
- * @example
- *   validaTipoCpMod('01', '05/01/2025', '07') // 0 (NC referencia una factura)
- *   validaTipoCpMod('01,03', '05/01/2025,10/01/2025', '07') // 0 (2 docs)
- *   validaTipoCpMod('01,03', '05/01/2025', '07') // 202 (longitudes distintas)
- */
 export function validaTipoCpMod(tipoCpMod: string, tipoCp: string, fechaEmisionMod: string): number {
   const tipo = tipoCp === '' ? '-' : tipoCp;
   if (tipoCpMod.length > 1500) return E.LONGITUD_INCORRECTA;
@@ -993,10 +691,6 @@ export function validaTipoCpMod(tipoCpMod: string, tipoCp: string, fechaEmisionM
   return E.OK;
 }
 
-// ============================================================================
-// validaNumSerieModUni (línea 1742 RVIE)
-// Valida UNA serie modificada (individual).
-// ============================================================================
 export function validaNumSerieModUni(numSerie: string, tipoCPMod: string, isIncluido: boolean): number {
   const tipo = tipoCPMod === '' ? '-' : tipoCPMod;
   if (PVSIRE_VOUCHER_TYPES_RVIE.has(tipo)) {
@@ -1017,10 +711,6 @@ export function validaNumSerieModUni(numSerie: string, tipoCPMod: string, isIncl
   return E.OK;
 }
 
-// ============================================================================
-// validaNumSerieMod (línea 1712 RVIE)
-// Valida lista de series modificadas, sincronizado con tipoCPMod.
-// ============================================================================
 export function validaNumSerieMod(numSerie: string, tipoCP: string, tipoCPMod: string, isIncluido: boolean): number {
   const tipo = tipoCP === '' ? '-' : tipoCP;
   if (numSerie.length > 1500) return E.LONGITUD_INCORRECTA;
@@ -1041,10 +731,6 @@ export function validaNumSerieMod(numSerie: string, tipoCP: string, tipoCPMod: s
   return E.OK;
 }
 
-// ============================================================================
-// validaNumCPModUni (línea 1807 RVIE)
-// Valida UN numCP modificado.
-// ============================================================================
 export function validaNumCPModUni(numCP: string, tipoCPMod: string, numSerieMod: string): number {
   const tipo = tipoCPMod === '' ? '-' : tipoCPMod;
   if (PVSIRE_VOUCHER_TYPES_RVIE.has(tipo)) {
@@ -1068,10 +754,6 @@ export function validaNumCPModUni(numCP: string, tipoCPMod: string, numSerieMod:
   return E.OK;
 }
 
-// ============================================================================
-// validaNumCPMod (línea 1778 RVIE)
-// Valida lista de números CP modificados.
-// ============================================================================
 export function validaNumCPMod(numCP: string, tipoCP: string, tipoCPMod: string, numSerieMod: string): number {
   const tipo = tipoCP === '' ? '-' : tipoCP;
   if (numCP.length > 1500) return E.LONGITUD_INCORRECTA;
@@ -1095,60 +777,13 @@ export function validaNumCPMod(numCP: string, tipoCP: string, tipoCPMod: string,
   return 224;
 }
 
-// ============================================================================
-// VALIDADORES RCE (Registro de Compras Electrónico) específicos
-// Source: ValidacionParametricoRCE.java
-//
-// Los campos RCE únicos respecto a RVIE:
-//  - CAR SUNAT (pos 4): debe ir vacío en reemplazo de propuesta
-//  - Año (pos 9 — para DAM/DSI)
-//  - BI Gravado DG / DGNG / DNG (3 categorías de IGV crédito fiscal)
-//  - Valor Adq NG (no gravado)
-//  - COD DAM o DSI (pos 31): lista oficial de códigos de aduana
-//  - Clasif Bss y Sss (pos 33): 1-5 según tipo
-//  - ID Proyecto Operadores/Partícipes (pos 34)
-//  - PorcPart (pos 35)
-//  - IMB (pos 36)
-//  - CAR Orig (pos 37): debe ir vacío en reemplazo
-//  - Pos 38-41: Detracción, Tipo Nota, Estado CDP, Inconsistencia → SUNAT-autoFilled
-// ============================================================================
-
-// ============================================================================
-// validaCAR (RCE línea 159)
-// El CAR SUNAT del contribuyente debe ir VACÍO en reemplazo de propuesta.
-// SUNAT lo asigna automáticamente.
-// ============================================================================
-/**
- * Valida CAR SUNAT del contribuyente. Debe ir vacío en reemplazo.
- *
- * @example
- *   validaCAR('')           // 0 (correcto en reemplazo)
- *   validaCAR('M0001')      // 410 (no debe tener valor en reemplazo)
- */
+// SUNAT assigns the CAR automatically, so it must be empty in a replacement of the propuesta.
 export function validaCAR(car: string | null): number {
   if (!isNullOrEmpty(car)) return ERCE.CAR_DEBE_IR_VACIO;
   return E.OK;
 }
 
-// ============================================================================
-// validaTipoComprobante (RCE línea 317)
-// Variante de RVIE: códigos 91, 97, 98 prohibidos en compras.
-// ============================================================================
-/**
- * Valida tipo de comprobante para RCE (compras).
- *
- * Reglas:
- *  - Vacío → 401
- *  - Longitud != 2 → 402
- *  - No alfanumérico → 403
- *  - No en lista oficial RVIE/RCE → 418
- *  - 91/97/98 (no permitidos en RCE) → 418
- *
- * @example
- *   validaTipoComprobanteRCE('01')  // 0 (factura)
- *   validaTipoComprobanteRCE('91')  // 418 (prohibido en RCE)
- *   validaTipoComprobanteRCE('AA')  // 403 (no alfanumérico)
- */
+// Differs from RVIE: codes 91, 97, 98 are prohibited in purchases.
 export function validaTipoComprobanteRCE(tipoCP: string | null): number {
   if (isNullOrEmpty(tipoCP)) return ERCE.VACIO_RCE;
   if (tipoCP!.length !== 2) return ERCE.LONGITUD_RCE;
@@ -1158,26 +793,6 @@ export function validaTipoComprobanteRCE(tipoCP: string | null): number {
   return E.OK;
 }
 
-// ============================================================================
-// validaCodDam (RCE línea 1527)
-// Código DAM/DSI: 3 chars alfanuméricos, contra lista oficial de aduanas.
-// ============================================================================
-/**
- * Valida COD DAM/DSI (código de aduana).
- *
- * Reglas:
- *  - Si tipoCPMod es 50 (DAM) o 52 (DSI) y vacío → 401 (obligatorio)
- *  - Si vacío y NO es 50/52 → 0 (opcional)
- *  - Longitud != 3 → 402
- *  - No alfanumérico → 403
- *  - No en lista oficial de aduanas → 433
- *
- * @example
- *   validaCodDam('', '01')      // 0 (opcional para factura)
- *   validaCodDam('', '50')      // 401 (obligatorio para DAM)
- *   validaCodDam('118', '50')   // 0 (cód válido)
- *   validaCodDam('XYZ', '50')   // 433 (no en lista de aduanas)
- */
 export function validaCodDam(codDam: string | null, codTipoCPMod: string): number {
   const requerido = PVSIRE_RCE_TIPOS_REQUIEREN_DAM.has(codTipoCPMod);
   if (isNullOrEmpty(codDam)) {
@@ -1189,26 +804,6 @@ export function validaCodDam(codDam: string | null, codTipoCPMod: string): numbe
   return E.OK;
 }
 
-// ============================================================================
-// validaClasifBssSss (RCE línea 1577)
-// Clasificación de Bienes y Servicios: 1-5.
-// ============================================================================
-/**
- * Valida Clasificación de Bienes y Servicios (RCE).
- *
- * Reglas:
- *  - Vacío + codBbSS != "1" → 0 (opcional)
- *  - Vacío + codBbSS == "1" → 807 (obligatorio)
- *  - Longitud != 1 → 402
- *  - No numérico → 403
- *  - No en [1,2,3,4,5] → 446
- *
- * @example
- *   validaClasifBssSss('', '0')   // 0 (opcional)
- *   validaClasifBssSss('', '1')   // 807 (requerido cuando codBbSS=1)
- *   validaClasifBssSss('3', '0')  // 0 válido
- *   validaClasifBssSss('9', '0')  // 446 (fuera de rango)
- */
 export function validaClasifBssSss(clasifBssSss: string | null, codBbSS: string): number {
   if (isNullOrEmpty(clasifBssSss)) {
     if (codBbSS === '1') return ERCE.CLASIF_REQUERIDO;
@@ -1220,25 +815,8 @@ export function validaClasifBssSss(clasifBssSss: string | null, codBbSS: string)
   return E.OK;
 }
 
-// ============================================================================
-// validaPorcPart (RCE línea 1616)
-// Porcentaje de Participación. Obligatorio si idProyecto inicia con "1" y tipoCP != 25.
-// ============================================================================
-/**
- * Valida Porcentaje de Participación (operadores/partícipes).
- *
- * Reglas:
- *  - Si valor presente: decimal hasta 2 enteros + 2 decimales (positivo)
- *  - Si idProyecto inicia con "1" y tipoCP != "25" y vacío → 439
- *
- * @example
- *   validaPorcPart('50.00', '1-PROY', '01')  // 0
- *   validaPorcPart('', '1-PROY', '01')       // 439 (requerido)
- *   validaPorcPart('', '2-PROY', '01')       // 0 (no requerido para tipo 2)
- *   validaPorcPart('50.000', '1-PROY', '01') // 403 (3 decimales no permitidos)
- */
+// Required when idProyecto starts with "1" and tipoCP != 25.
 export function validaPorcPart(porcPart: string | null, idProyecto: string, tipoCP: string): number {
-  // Si tiene valor, validar formato: hasta 2 enteros + 2 decimales positivo
   if (!isNullOrEmpty(porcPart) && !/^\d{1,2}(\.\d{1,2})?$/.test(porcPart!)) {
     return ERCE.REGEX_RCE;
   }
@@ -1249,24 +827,6 @@ export function validaPorcPart(porcPart: string | null, idProyecto: string, tipo
   return E.OK;
 }
 
-// ============================================================================
-// validaIMB (RCE línea 1628)
-// Indicador de Modificación de Base (IMB). Lógica compleja según signo y tipo CP.
-// ============================================================================
-/**
- * Valida IMB (Indicador / Monto de Modificación de Base).
- *
- * Reglas:
- *  - Vacío → 0 (opcional)
- *  - Negativo:
- *    - Longitud > 16 → 402
- *    - No es decimal negativo válido (12.2) → 403
- *    - Si NO es NC (07/87) y valor != 0 → 425
- *  - Positivo:
- *    - Longitud > 15 → 402
- *    - No es decimal positivo válido → 403
- *    - Si es NC (07/87) y valor != 0 → 425
- */
 export function validaIMB(valor: string | null, tipoCP: string): number {
   if (isNullOrEmpty(valor)) return E.OK;
   const isNeg = valor!.startsWith('-');
@@ -1291,67 +851,24 @@ export function validaIMB(valor: string | null, tipoCP: string): number {
   return E.OK;
 }
 
-// ============================================================================
-// Campos que DEBEN ir VACÍOS en reemplazo de propuesta (SUNAT autoFilled)
-// CAR Orig (pos 37) — pos 38-41 ya están en sireAutoFilled en field-registry
-// ============================================================================
+// Must be empty in a replacement of the propuesta; positions 38-41 are already sireAutoFilled in field-registry.
 
-/**
- * Valida CAR Orig (RCE pos 37 en reemplazo). Debe ir VACÍO.
- *
- * @example
- *   validaCAROrig('')           // 0
- *   validaCAROrig('M0001')      // 404 (debe ir vacío)
- */
 export function validaCAROrig(valor: string | null): number {
   return isNullOrEmpty(valor) ? E.OK : ERCE.DEBE_IR_VACIO;
 }
 
-/**
- * Valida Detracción (RCE pos 38). Debe ir VACÍO en reemplazo.
- */
 export function validaDetraccion(valor: string | null): number {
   return isNullOrEmpty(valor) ? E.OK : ERCE.DEBE_IR_VACIO;
 }
 
-/**
- * Valida Cód Tipo Nota (RCE pos 39). Debe ir VACÍO en reemplazo.
- */
 export function validaCodTipoNota(valor: string | null): number {
   return isNullOrEmpty(valor) ? E.OK : ERCE.DEBE_IR_VACIO;
 }
 
-/**
- * Valida Cód Estado CDP (RCE pos 40). Debe ir VACÍO en reemplazo.
- */
 export function validaCodEstCDP(valor: string | null): number {
   return isNullOrEmpty(valor) ? E.OK : ERCE.DEBE_IR_VACIO;
 }
 
-// ============================================================================
-// VALIDADORES RCE BASADOS EN JSON OFICIAL (validacionesRCE.json)
-// ============================================================================
-// Estos validadores cargan las reglas dinámicamente del JSON extraído de PVSIRE,
-// con 54 tipos de comprobante, sus reglas de serie y numCP por tipo, longitudes,
-// exactitudes y regex para validación electrónica/física.
-
-/**
- * Valida Año de Emisión (RCE línea 387).
- *
- * Solo aplica si tipoCP es DAM/DSI (50, 51, 52, 53, 54):
- *  - Vacío + tipoCP requiere → 401
- *  - Vacío + tipoCP no requiere → 0
- *  - Longitud != 4 → 402
- *  - No numérico → 403
- *  - Año <= 1981 o > año del período → 420
- *
- * @example
- *   validaAnioEmisionRCE('', '01', '202501')      // 0 (factura no requiere)
- *   validaAnioEmisionRCE('', '50', '202501')      // 401 (DAM requiere)
- *   validaAnioEmisionRCE('2024', '50', '202501')  // 0
- *   validaAnioEmisionRCE('1980', '50', '202501')  // 420 (año <= 1981)
- *   validaAnioEmisionRCE('2026', '50', '202501')  // 420 (año > período)
- */
 export function validaAnioEmisionRCE(anio: string | null, tipoCP: string, PERIODO: string): number {
   const requerido = PVSIRE_RCE_TIPOS_CON_ANIO.has(tipoCP);
   if (isNullOrEmpty(anio)) return requerido ? ERCE.VACIO_RCE : E.OK;
@@ -1365,22 +882,6 @@ export function validaAnioEmisionRCE(anio: string | null, tipoCP: string, PERIOD
   return E.OK;
 }
 
-/**
- * Valida Número de Serie usando el JSON oficial RCE.
- *
- * Carga la regla del comprobante y valida:
- *  - Si serie obligatoria y vacía → 401
- *  - Longitud vs reglas (exactitud o máximo) → 402
- *  - Tipos DAM/DSI (50-54): la serie debe ser código de aduana → 419
- *  - Serie no matchea regex electrónico NI físico → 403
- *
- * @example
- *   validaNumSerieRCE('F001', '01')   // 0 (factura electrónica)
- *   validaNumSerieRCE('0001', '01')   // 0 (factura física)
- *   validaNumSerieRCE('B001', '01')   // 403 (no matchea factura)
- *   validaNumSerieRCE('118', '50')    // 0 (DAM con código de aduana válido)
- *   validaNumSerieRCE('XYZ', '50')    // 419 (DAM con código no de aduana)
- */
 export function validaNumSerieRCE(numSerie: string | null, tipoCP: string): number {
   const cp = PVSIRE_RCE_COMPROBANTES.get(tipoCP);
   if (!cp) return E.OK;
@@ -1390,11 +891,10 @@ export function validaNumSerieRCE(numSerie: string | null, tipoCP: string): numb
   }
   const lenOk = serie.exactitud ? numSerie!.length === serie.longitud : numSerie!.length <= serie.longitud;
   if (!lenOk) return ERCE.LONGITUD_RCE;
-  // Si es DAM/DSI: la serie debe estar en la lista de códigos de aduana
+  // DAM/DSI: the series must be in the customs code list
   if (PVSIRE_RCE_TIPOS_CON_ANIO.has(tipoCP) && !PVSIRE_REGEX.CODIGOS_ADUANA.test(numSerie!)) {
     return 419;
   }
-  // Debe matchear regex electrónico O físico
   const reElec = new RegExp(serie.validacionElectronico);
   const reFis = new RegExp(serie.validacionFisico);
   if (!reElec.test(numSerie!) && !reFis.test(numSerie!)) {
@@ -1403,39 +903,22 @@ export function validaNumSerieRCE(numSerie: string | null, tipoCP: string): numb
   return E.OK;
 }
 
-/**
- * Valida Número CP usando el JSON oficial RCE.
- *
- * Reglas (RCE línea 411):
- *  - Si tipoCP es "00" (Otros) → solo valida que esté en lista, no aplica regex
- *  - Si vacío + obligatorio → 401
- *  - Longitud vs reglas → 402
- *  - Liquidación de compras (04): regex depende de serie (E* o no)
- *  - Tipo numérico positivo (en lista admitidos): debe ser numérico positivo → 403 si falla
- *  - Resto: alfanumérico con guión → 403 si falla
- *
- * @example
- *   validaNumCPRCE('00000001', '01', 'F001')  // 0
- *   validaNumCPRCE('', '01', 'F001')          // 401 (obligatorio en factura)
- *   validaNumCPRCE('00000000', '01', 'F001')  // 403 (todo ceros prohibido)
- */
 export function validaNumCPRCE(numCP: string | null, tipoCP: string, numSerie: string): number {
   const cp = PVSIRE_RCE_COMPROBANTES.get(tipoCP);
   if (!cp) return E.OK;
   const numero = cp.numCp;
-  if (tipoCP === '00') return E.OK; // Otros: no aplica
+  if (tipoCP === '00') return E.OK;
   if (numero.obligatorio && isNullOrEmpty(numCP)) return ERCE.VACIO_RCE;
   if (isNullOrEmpty(numCP)) return E.OK;
   const lenOk = numero.exactitud ? numCP!.length === numero.longitud : numCP!.length <= numero.longitud;
   if (!lenOk) return ERCE.LONGITUD_RCE;
-  // Liquidación de compras (04): regex depende de serie
+  // Liquidación de compras (04): the regex depends on the series
   if (tipoCP === PVSIRE_VOUCHER_CODES.LIQUIDACION_COMPRAS) {
     const maximo = numSerie.startsWith('E') ? '8' : '7';
     const regex = new RegExp(numero.validacion.replace('[MAXIMO]', maximo));
     if (!regex.test(numCP!)) return ERCE.REGEX_RCE;
     return E.OK;
   }
-  // Tipos numéricos positivos
   if (PVSIRE_RCE_TIPOS_NUMCP_NUMERICO.has(tipoCP)) {
     if (!/^0*([1-9][0-9]*)$/.test(numCP!)) return ERCE.REGEX_RCE;
   } else {
@@ -1444,41 +927,6 @@ export function validaNumCPRCE(numCP: string | null, tipoCP: string, numSerie: s
   return E.OK;
 }
 
-// ============================================================================
-// VALIDACIÓN DE IMPORTES RCE (BI Gravada, IGV, etc.)
-// Source: ValidacionParametricoRCE.java líneas 573-1352
-// ============================================================================
-
-/**
- * Patrón estándar de validación de importes RCE.
- *
- * RCE difiere de RVIE en que usa patterns más estrictos:
- *  - PATER_NEGATIVO: `^-?(0|[1-9]\d{0,11})(\.\d{1,2})?$` (acepta posneg, no leading zeros)
- *  - PATER_POSITIVO: `^(0|[1-9]\d{0,11})(\.\d{1,2})?$` (solo positivo)
- *  - PATER_MONTO: igual a NEGATIVO (acepta posneg)
- *
- * Reglas:
- *  - Vacío → 401
- *  - Si nroFinal no vacío Y valor != "0.00" → 424
- *  - Validar parte entera (12 chars normal, 13 con signo) → 402
- *  - Validar parte decimal (max 2 chars, solo dígitos) → 403
- *  - Si tipoCP en [07,87,97] O (25 con idProyecto inicia 1):
- *    - valor > 0 → 425 (debe ser negativo)
- *    - no matchea PATER_NEGATIVO → 403
- *  - Si tipoCP en [14, 36]:
- *    - no matchea PATER_MONTO → 403 (acepta posneg)
- *  - Resto: solo positivos
- *    - valor < 0 → 425
- *    - no matchea PATER_POSITIVO → 403
- *
- * @example
- *   validarMontoRCE('100.00', '01', '', '')  // 0 (factura positivo)
- *   validarMontoRCE('-100.00', '07', '', '') // 0 (NC negativo)
- *   validarMontoRCE('-100.00', '01', '', '') // 425 (factura no admite negativo)
- *   validarMontoRCE('100.00', '07', '', '')  // 425 (NC no admite positivo)
- *   validarMontoRCE('', '01', '', '')        // 401 (vacío)
- *   validarMontoRCE('50.00', '01', 'F1', '') // 424 (nroFinal no permite valor != 0)
- */
 function validarMontoRCE(valor: string | null, tipoCP: string, idProyecto: string, nroFinal: string): number {
   if (isNullOrEmpty(valor)) return ERCE.VACIO_RCE;
   if (!isNullOrEmpty(nroFinal) && valor !== '0.00') return 424;
@@ -1488,7 +936,7 @@ function validarMontoRCE(valor: string | null, tipoCP: string, idProyecto: strin
   if (parts.length === 2) {
     const entero = parts[0].replace('-', '');
     if (entero.length > 0) {
-      if (isNeg && parts[0].length > 13) return ERCE.LONGITUD_RCE; // 12+1 signo
+      if (isNeg && parts[0].length > 13) return ERCE.LONGITUD_RCE; // 12 digits + sign
       if (!isNeg && entero.length > 12) return ERCE.LONGITUD_RCE;
     }
     if (parts[1].length > 0) {
@@ -1500,7 +948,6 @@ function validarMontoRCE(valor: string | null, tipoCP: string, idProyecto: strin
     if (!isNeg && valor!.length > 12) return ERCE.LONGITUD_RCE;
   }
 
-  // Solo aplica validación de signo si el tipo CP existe en lista oficial
   if (!PVSIRE_RCE_COMPROBANTES.has(tipoCP)) return E.OK;
 
   const num = parseFloat(valor!);
@@ -1517,10 +964,6 @@ function validarMontoRCE(valor: string | null, tipoCP: string, idProyecto: strin
   return E.OK;
 }
 
-/**
- * BI Gravada DG (Destinada a operaciones Gravadas) — RCE pos 15.
- * Patrón estándar de importes RCE.
- */
 export function validaValorBIGravadaRCE(
   valor: string | null,
   tipoCP: string,
@@ -1530,16 +973,6 @@ export function validaValorBIGravadaRCE(
   return validarMontoRCE(valor, tipoCP, idProyecto, nroFinal);
 }
 
-/**
- * IGV/IPM DG (Destinado a operaciones Gravadas) — RCE pos 16.
- *
- * Patrón estándar de importes RCE + **coherencia con BIGravada**:
- *  - Si BIGravada < 0 Y IGV > 0 → 425 (incoherencia)
- *
- * @example
- *   validaValorIGVIPMDG('18.00', '01', '', '', '100.00')   // 0 (BI+ IGV+ coherente)
- *   validaValorIGVIPMDG('18.00', '01', '', '', '-100.00')  // 425 (BI- pero IGV+)
- */
 export function validaValorIGVIPMDG(
   valor: string | null,
   tipoCP: string,
@@ -1549,7 +982,6 @@ export function validaValorIGVIPMDG(
 ): number {
   const result = validarMontoRCE(valor, tipoCP, idProyecto, nroFinal);
   if (result !== E.OK) return result;
-  // Validación cruzada: si BI < 0 y IGV > 0 → 425
   if (BIGravada && valor && PVSIRE_RCE_COMPROBANTES.has(tipoCP)) {
     const bi = parseFloat(BIGravada);
     const igv = parseFloat(valor);
@@ -1558,10 +990,6 @@ export function validaValorIGVIPMDG(
   return E.OK;
 }
 
-/**
- * BI Gravada DGNG (Destinada a Gravadas y No Gravadas) — RCE pos 17.
- * Patrón estándar de importes RCE.
- */
 export function validaValorBIGravadaDGNG(
   valor: string | null,
   tipoCP: string,
@@ -1571,10 +999,6 @@ export function validaValorBIGravadaDGNG(
   return validarMontoRCE(valor, tipoCP, idProyecto, nroFinal);
 }
 
-/**
- * IGV/IPM DGNG (mixto) — RCE pos 18.
- * Patrón estándar + coherencia con BIGravadaDGNG.
- */
 export function validaValorIGVIPMDGNG(
   valor: string | null,
   tipoCP: string,
@@ -1592,10 +1016,6 @@ export function validaValorIGVIPMDGNG(
   return E.OK;
 }
 
-/**
- * BI Gravada DNG (Destinada a operaciones No Gravadas) — RCE pos 19.
- * Patrón estándar de importes RCE.
- */
 export function validaValorBIGravadaDNG(
   valor: string | null,
   tipoCP: string,
@@ -1605,10 +1025,6 @@ export function validaValorBIGravadaDNG(
   return validarMontoRCE(valor, tipoCP, idProyecto, nroFinal);
 }
 
-/**
- * IGV/IPM DNG — RCE pos 20.
- * Patrón estándar + coherencia con BIGravadaDNG.
- */
 export function validaValorIGVIPMDNG(
   valor: string | null,
   tipoCP: string,
@@ -1626,68 +1042,28 @@ export function validaValorIGVIPMDNG(
   return E.OK;
 }
 
-/**
- * Valor Adq. NG (No Gravado) — RCE pos 21. Patrón estándar.
- */
 export function validaValorAdqNG(valor: string | null, tipoCP: string, idProyecto: string): number {
   return validarMontoRCE(valor, tipoCP, idProyecto, '');
 }
 
-/**
- * ISC — RCE pos 22. Patrón estándar.
- */
 export function validaValorISCRCE(valor: string | null, tipoCP: string, idProyecto: string): number {
   return validarMontoRCE(valor, tipoCP, idProyecto, '');
 }
 
-/**
- * ICBPER — RCE pos 23. Patrón estándar.
- */
 export function validaValorICBPERRCE(valor: string | null, tipoCP: string): number {
   return validarMontoRCE(valor, tipoCP, '', '');
 }
 
-/**
- * Otros Trib/Cargos — RCE pos 24. Patrón estándar.
- */
 export function validaValorOtrosTribRCE(valor: string | null, tipoCP: string, idProyecto: string): number {
   return validarMontoRCE(valor, tipoCP, idProyecto, '');
 }
 
-/**
- * Total CP — RCE pos 25. Patrón estándar.
- */
 export function validaValorTotalCPRCE(valor: string | null, tipoCP: string, idProyecto: string): number {
   return validarMontoRCE(valor, tipoCP, idProyecto, '');
 }
 
-// ============================================================================
-// VALIDADORES RCE FUNDAMENTALES (Período, Fecha, Inconsistencia)
-// Source: ValidacionParametricoRCE.java líneas 122-198, 1717
-// ============================================================================
-
 const LISTA_MES_PERIODO = new Set(['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12']);
 
-/**
- * Replica validaPeriodo RCE (línea 122).
- *
- * Reglas:
- *  - Vacío → 401
- *  - Longitud != 6 → 402
- *  - No es numérico → 409
- *  - Mes no en [01-12] → 407
- *  - No coincide con PERIODO declarado → 408
- *  - Si tipoCP "87" (NC especial) y fecha emisión presente:
- *    - El YYYYMM de la fecha debe coincidir con el período → si no, 814
- *
- * @example
- *   validaPeriodoRCE('202501', '202501', '15/01/2025', '01')  // 0
- *   validaPeriodoRCE('', '202501', '', '01')                  // 401
- *   validaPeriodoRCE('20250', '202501', '', '01')             // 402
- *   validaPeriodoRCE('202513', '202513', '', '01')            // 407 (mes 13)
- *   validaPeriodoRCE('202502', '202501', '', '01')            // 408 (no coincide)
- *   validaPeriodoRCE('202501', '202501', '15/02/2025', '87')  // 814 (87 con fecha en otro mes)
- */
 export function validaPeriodoRCE(
   periodo: string | null,
   PERIODO: string,
@@ -1699,7 +1075,6 @@ export function validaPeriodoRCE(
   if (!/^[0-9]*$/.test(periodo!.substring(0, 6))) return 409;
   if (!LISTA_MES_PERIODO.has(periodo!.substring(4, 6))) return 407;
   if (periodo !== PERIODO) return 408;
-  // Caso especial: NC tipo 87 con fecha emisión válida
   if (tipoCP === '87' && isValidFechaEmisionRCE(fechaEmision)) {
     const fechaYYYY = fechaEmision.substring(6, 10);
     const fechaMM = fechaEmision.substring(3, 5);
@@ -1709,29 +1084,11 @@ export function validaPeriodoRCE(
   return E.OK;
 }
 
-/** Helper: verifica formato dd/MM/yyyy estricto */
 function isValidFechaEmisionRCE(fecha: string): boolean {
   if (!fecha || fecha.length !== 10) return false;
   return /^\d{2}\/\d{2}\/\d{4}$/.test(fecha);
 }
 
-/**
- * Replica validaFechaEmision RCE (línea 166).
- *
- * Reglas:
- *  - Vacío → 401
- *  - Longitud != 10 → 402
- *  - No parseable como dd/MM/yyyy → 411
- *  - YYYYMM > PERIODO → 412
- *  - Si origen != "3" Y tipoCP en [01,08,23,30,34,42,50,52,53,54]
- *    Y serie matchea validacionElectronico Y fecha >= período → 412
- *
- * @example
- *   validaFechaEmisionRCE('15/01/2025', '01', 'F001', '202501', '1') // 0
- *   validaFechaEmisionRCE('', '01', 'F001', '202501', '1')           // 401
- *   validaFechaEmisionRCE('15/02/2025', '01', 'F001', '202501', '1') // 412 (mes posterior)
- *   validaFechaEmisionRCE('32/01/2025', '01', 'F001', '202501', '1') // 411 (día inválido)
- */
 export function validaFechaEmisionRCE(
   fechaEmision: string | null,
   tipoCP: string,
@@ -1748,7 +1105,7 @@ export function validaFechaEmisionRCE(
   const periodoYYYYMM = parseInt(PERIODO, 10);
   if (fechaYYYYMM > periodoYYYYMM) return 412;
 
-  // Caso especial: comprobante electrónico no puede ser >= período si origen != "3"
+  // An electronic voucher cannot be >= the period unless origin is "3"
   const tiposElectro = new Set(['01', '08', '23', '30', '34', '42', '50', '52', '53', '54']);
   if (origen !== '3' && tiposElectro.has(tipoCP)) {
     const cp = PVSIRE_RCE_COMPROBANTES.get(tipoCP);
@@ -1760,40 +1117,10 @@ export function validaFechaEmisionRCE(
   return E.OK;
 }
 
-/**
- * Replica validaInconsistencia RCE (línea 1717).
- * El campo "Inconsistencia" (Incal) debe ir VACÍO en reemplazo de propuesta.
- *
- * @example
- *   validaInconsistencia('')   // 0
- *   validaInconsistencia('1')  // 404
- */
 export function validaInconsistencia(valor: string | null): number {
   return isNullOrEmpty(valor) ? E.OK : ERCE.DEBE_IR_VACIO;
 }
 
-// ============================================================================
-// VALIDADORES RCE COMUNES (RUC, Razón Social, Moneda, Tipo Cambio)
-// Source: ValidacionParametricoRCE.java líneas 93-121, 1361-1430
-// ============================================================================
-// Estos validadores tienen códigos de error específicos del RCE (4xx)
-// que difieren de los del RVIE (2xx).
-
-/**
- * Replica validaRucDeclarante RCE (línea 93).
- *
- * Reglas (idénticas a RVIE pero con códigos 4xx):
- *  - Vacío → 401
- *  - Longitud != 11 → 402
- *  - No numérico → 403
- *  - No coincide con NUM_RUC → 405
- *
- * @example
- *   validaRucDeclaranteRCE('20131312955', '20131312955') // 0
- *   validaRucDeclaranteRCE('', '20131312955')            // 401
- *   validaRucDeclaranteRCE('123', '20131312955')         // 402
- *   validaRucDeclaranteRCE('20131312955', '10719887304') // 405
- */
 export function validaRucDeclaranteRCE(ruc: string | null, NUM_RUC: string): number {
   if (isNullOrEmpty(ruc)) return ERCE.VACIO_RCE;
   if (ruc!.length !== 11) return ERCE.LONGITUD_RCE;
@@ -1802,41 +1129,12 @@ export function validaRucDeclaranteRCE(ruc: string | null, NUM_RUC: string): num
   return E.OK;
 }
 
-/**
- * Replica validaIdRazonSocial RCE (línea 109).
- *
- * Reglas:
- *  - Vacío → 401
- *  - Longitud > 1500 → 402
- *  - FORMATO_NOMBRE_RAZONSOCIAL = ^[\s\S]*$ (cualquier char, multilínea)
- *
- * @example
- *   validaIdRazonSocialRCE('EMPRESA SAC')      // 0
- *   validaIdRazonSocialRCE('')                  // 401
- *   validaIdRazonSocialRCE('X'.repeat(1501))    // 402
- */
 export function validaIdRazonSocialRCE(nombre: string | null): number {
   if (isNullOrEmpty(nombre)) return ERCE.VACIO_RCE;
   if (nombre!.length > 1500) return ERCE.LONGITUD_RCE;
-  // El regex acepta cualquier carácter — no se valida más allá
   return E.OK;
 }
 
-/**
- * Replica validaMoneda RCE (línea 1361).
- *
- * Reglas:
- *  - Vacío → 401
- *  - Longitud != 3 → 402
- *  - No alfanumérico → 403
- *  - No en lista oficial de monedas (JSON) → 426
- *
- * @example
- *   validaMonedaRCE('PEN')  // 0
- *   validaMonedaRCE('')     // 401
- *   validaMonedaRCE('PE')   // 402
- *   validaMonedaRCE('XYZ')  // 426 (no en lista)
- */
 export function validaMonedaRCE(moneda: string | null): number {
   if (isNullOrEmpty(moneda)) return ERCE.VACIO_RCE;
   if (moneda!.length !== 3) return ERCE.LONGITUD_RCE;
@@ -1845,30 +1143,6 @@ export function validaMonedaRCE(moneda: string | null): number {
   return E.OK;
 }
 
-/**
- * Replica validaTipoCambio RCE (línea 1383).
- *
- * Reglas (más complejas que RVIE):
- *  - Si moneda vacía + tipoCambio vacío + CONTABILIDAD != moneda → 401
- *  - Si moneda no está en lista oficial → 0 (skip)
- *  - Si moneda == CONTABILIDAD (PEN o USD):
- *    - Y tipoCambio tiene valor → 499 (no debe tener TC)
- *  - Si moneda != CONTABILIDAD:
- *    - tipoCambio vacío → 401
- *    - TC <= 0 → 425
- *    - Validar formato 1 entero + 3 decimales → 402/403
- *    - PATER_TIPO_CAMBIO: `^(?!0\.000)(\d\.\d{3})$` → 427 si falla
- *    - TC == 0 → 427
- *  - Si CONTABILIDAD=PEN y moneda=PEN con TC → 499
- *  - Si CONTABILIDAD=USD y moneda=USD con TC → 499
- *
- * @example
- *   validaTipoCambioRCE('', 'PEN', 'PEN')      // 0 (moneda contabilidad sin TC)
- *   validaTipoCambioRCE('1.000', 'PEN', 'PEN') // 499 (no debe tener TC)
- *   validaTipoCambioRCE('3.800', 'USD', 'PEN') // 0
- *   validaTipoCambioRCE('', 'USD', 'PEN')      // 401 (TC obligatorio)
- *   validaTipoCambioRCE('0.000', 'USD', 'PEN') // 427 (no puede ser cero)
- */
 export function validaTipoCambioRCE(tipoCambio: string | null, moneda: string, CONTABILIDAD: string): number {
   const monedaVacia = isNullOrEmpty(moneda);
   const tcVacio = isNullOrEmpty(tipoCambio);
@@ -1878,7 +1152,6 @@ export function validaTipoCambioRCE(tipoCambio: string | null, moneda: string, C
   if (!PVSIRE_RCE_MONEDAS.has(moneda)) return E.OK;
 
   if (moneda === CONTABILIDAD) {
-    // Moneda contabilidad: no debe haber TC
     if (
       (CONTABILIDAD.toUpperCase() === 'PEN' && moneda.toUpperCase() === 'PEN' && !isNullOrEmpty(tipoCambio)) ||
       (CONTABILIDAD.toUpperCase() === 'USD' && moneda.toUpperCase() === 'USD' && !isNullOrEmpty(tipoCambio))
@@ -1896,7 +1169,6 @@ export function validaTipoCambioRCE(tipoCambio: string | null, moneda: string, C
     if (!PVSIRE_RCE_PATER_TIPO_CAMBIO_REGEX.test(tipoCambio!)) return 427;
     if (tc === 0) return 427;
   }
-  // Validación final cruzada
   if (CONTABILIDAD.toUpperCase() === 'PEN' && moneda.toUpperCase() === 'PEN' && !isNullOrEmpty(tipoCambio)) {
     return 499;
   }
@@ -1906,38 +1178,11 @@ export function validaTipoCambioRCE(tipoCambio: string | null, moneda: string, C
   return E.OK;
 }
 
-/** Cached regex local (evita require de constants en cada call) */
 const PVSIRE_RCE_PATER_TIPO_CAMBIO_REGEX = /^(?!0\.000)(\d\.\d{3})$/;
 
-// ============================================================================
-// VALIDADORES RCE — FECHA VENCIMIENTO, NRO FINAL, IDENTIDAD CON JSON
-// Source: ValidacionParametricoRCE.java líneas 199-547
-// ============================================================================
-
-/** Tipos CP que requieren fecha vencimiento OBLIGATORIA en RCE */
 const PVSIRE_RCE_TIPOS_CON_VTO = new Set(['14', '46', '50', '51', '52', '53', '54']);
-/** Subset sin 14 (servicio público) */
 const PVSIRE_RCE_TIPOS_VTO_SIN_14 = new Set(['46', '50', '51', '52', '53', '54']);
 
-/**
- * Replica validaFechaVencimiento RCE (línea 199).
- *
- * Reglas:
- *  - Si tipoCP en [14, 46, 50-54] y vacía → 414
- *  - Si vacía y no requerido → 0
- *  - Longitud != 10 → 402
- *  - Fecha calendario inválida → 413
- *  - Formato no dd/MM/yyyy → 411
- *  - Para tipos sin 14 (46, 50-54): fechaVto > período → 415
- *  - Para tipo 14: fechaVto > período+1 → 417
- *  - Si sumaImportes == 0: fechaVto > período → 416 (o 417 para tipo 14)
- *
- * @example
- *   validaFechaVencimientoRCE('15/01/2025', '01', '100', '18', '0', '0', '0', '0', '202501')  // 0
- *   validaFechaVencimientoRCE('', '14', '100', '18', '0', '0', '0', '0', '202501')            // 414
- *   validaFechaVencimientoRCE('15/02/2025', '50', ...'202501')                                 // 415
- *   validaFechaVencimientoRCE('15/03/2025', '14', '100', '18', '0', '0', '0', '0', '202501')  // 417
- */
 export function validaFechaVencimientoRCE(
   fechaVencimiento: string | null,
   tipoCP: string,
@@ -1960,7 +1205,7 @@ export function validaFechaVencimientoRCE(
   const parts = fechaVencimiento!.split('/');
   const fechaYM = parseInt(parts[2] + parts[1], 10);
   const periodoYM = parseInt(PERIODO, 10);
-  // Período + 1 mes (para tipo 14)
+  // Period + 1 month (for type 14)
   const y = parseInt(PERIODO.substring(0, 4), 10);
   const m = parseInt(PERIODO.substring(4, 6), 10);
   const next = m === 12 ? (y + 1) * 100 + 1 : y * 100 + m + 1;
@@ -1968,7 +1213,6 @@ export function validaFechaVencimientoRCE(
   if (PVSIRE_RCE_TIPOS_VTO_SIN_14.has(tipoCP) && fechaYM > periodoYM) return 415;
   if (PVSIRE_RCE_TIPOS_CON_VTO.has(tipoCP) && tipoCP === '14' && fechaYM > next) return 417;
 
-  // Si suma importes == 0 (sin operación gravada): reglas extra
   const sum =
     toNum(mtoBIGravadoDG) +
     toNum(igvDG) +
@@ -1993,22 +1237,6 @@ function toNum(s: string): number {
   return isNaN(n) ? 0 : n;
 }
 
-/**
- * Replica validaNroFinal RCE (línea 431).
- *
- * Reglas:
- *  - Solo aplica si nroFinal no vacío y != "0":
- *    - Permitido solo si tipoCP en lista_1 AND numCP no vacío AND sumImportes == 0
- *    - Si no permitido → 421
- *    - Longitud > 20 → 402
- *    - Si tipoCP en tipoCP_Admitidos: numérico ([0-9]*); si no: alfanumérico → 403
- *
- * @example
- *   validaNroFinalRCE('', '01', '00000001', '0','0','0','0','0','0','118.00')  // 0 (vacío OK)
- *   validaNroFinalRCE('00000010', '03', '00000001', '0','0','0','0','0','0','100') // 0
- *   validaNroFinalRCE('10', '01', '', '0','0','0','0','0','0','0')             // 421 (no permitido)
- *   validaNroFinalRCE('1'.repeat(21), '03', '1', '0','0','0','0','0','0','0')  // 402
- */
 export function validaNroFinalRCE(
   nroFinal: string | null,
   tipoCP: string,
@@ -2021,7 +1249,7 @@ export function validaNroFinalRCE(
   IGVIPMDNG: string,
   mtoTotalCpTxt: string
 ): number {
-  void mtoTotalCpTxt; // unused (RCE original lo recibe pero no lo usa)
+  void mtoTotalCpTxt; // unused: the original RCE receives it but ignores it
   if (isNullOrEmpty(nroFinal) || nroFinal === '0') return E.OK;
 
   const tipoCP_1 = new Set([
@@ -2115,23 +1343,6 @@ export function validaNroFinalRCE(
   return E.OK;
 }
 
-/**
- * Replica validaTipoDocIdentidad RCE (línea 463).
- *
- * Reglas:
- *  - Si tipoCP en LISTA oficial:
- *    - Si tipoCP == "00" o (tipoCP en lista_1 AND nroFinal no vacío) → doc identidad opcional
- *    - Sino vacío → 422
- *    - Longitud != 1 → 402
- *    - No alfanumérico → 403
- *    - No en JSON oficial docIdentidad → 423
- *
- * @example
- *   validaTipoDocIdentidadRCE('6', '01', '')  // 0 (RUC factura)
- *   validaTipoDocIdentidadRCE('', '01', '')   // 422 (obligatorio)
- *   validaTipoDocIdentidadRCE('', '00', '')   // 0 (opcional para "Otros")
- *   validaTipoDocIdentidadRCE('Z', '01', '')  // 423 (no en lista)
- */
 export function validaTipoDocIdentidadRCE(tipoDocIdentidad: string | null, tipoCP: string, nroFinal: string): number {
   const cp = PVSIRE_RCE_COMPROBANTES.get(tipoCP);
   if (!cp) return E.OK;
@@ -2173,23 +1384,6 @@ export function validaTipoDocIdentidadRCE(tipoDocIdentidad: string | null, tipoC
   return E.OK;
 }
 
-/**
- * Replica validaNumDocIdentidad RCE (línea 494).
- *
- * Reglas:
- *  - Si tipoCP en LISTA oficial:
- *    - Si tipoCP == 00 o (tipoCP en lista_1 AND nroFinal no vacío): vacío OK
- *    - Sino vacío → 422
- *    - Si tipoDocIdent no está en JSON → 423
- *    - Longitud vs JSON regla → 402
- *    - Numérico/alfanumérico vs JSON → 403
- *    - RUC (tipo 6) y NO matchea módulo 11 → 423
- *
- * @example
- *   validaNumDocIdentidadRCE('20131312955', '01', '', '6', '20131312955') // 0
- *   validaNumDocIdentidadRCE('12345', '01', '', '6', '20131312955')        // 402
- *   validaNumDocIdentidadRCE('20000000000', '01', '', '6', '20131312955')  // 423 (mod11 falla)
- */
 export function validaNumDocIdentidadRCE(
   numDocIdentidad: string | null,
   tipoCP: string,
@@ -2236,13 +1430,11 @@ export function validaNumDocIdentidadRCE(
     if (!lenOk) return ERCE.LONGITUD_RCE;
     const regexOk = doc.numerico ? /^[0-9]*$/.test(numDocIdentidad!) : /^[a-zA-Z0-9]*$/.test(numDocIdentidad!);
     if (!regexOk) return ERCE.REGEX_RCE;
-    // RUC con módulo 11
     if ((tipoDocIdentidad === '6' || tipoDocIdentidad === '06') && !isValidRucMod11(numDocIdentidad!)) {
       return 423;
     }
     return E.OK;
   }
-  // Si tipoCP no en lista oficial: solo validar contra docIdentidad
   const doc = PVSIRE_RCE_DOC_IDENTIDAD.get(tipoDocIdentidad);
   if (!doc) return E.OK;
   const lenOk = doc.exactitud ? numDocIdentidad!.length === doc.longitud : numDocIdentidad!.length <= doc.longitud;
@@ -2252,19 +1444,6 @@ export function validaNumDocIdentidadRCE(
   return E.OK;
 }
 
-/**
- * Replica validaRazonSocialCliente RCE (línea 548).
- *
- * Reglas:
- *  - Si tipoCP en LISTA y razón social vacía:
- *    - Si tipoDocIdent vacío AND nroFinal vacío → 422
- *  - Longitud > 1500 → 402
- *
- * @example
- *   validaRazonSocialClienteRCE('EMPRESA SAC', '6', '', '01')  // 0
- *   validaRazonSocialClienteRCE('', '', '', '01')              // 422
- *   validaRazonSocialClienteRCE('X'.repeat(1501), '6', '', '01') // 402
- */
 export function validaRazonSocialClienteRCE(
   razonSocial: string | null,
   tipoDocIdentidad: string,
@@ -2281,35 +1460,11 @@ export function validaRazonSocialClienteRCE(
   return E.OK;
 }
 
-// ============================================================================
-// VALIDADORES RCE DOC MODIFICADO (NC/ND con referencia)
-// Source: ValidacionParametricoRCE.java líneas 1431-1576
-// ============================================================================
-// En RCE, los campos de doc modificado (FechaEmisionMod, TipoCPMod, NumSerieMod,
-// NumCPMod) solo aplican cuando tipoCP es NC/ND: 07, 08, 87, 88.
-// Si no es NC/ND y tiene valor → 429 (no debe tener)
-// Si es NC/ND y está vacío → 428 (obligatorio)
+// In RCE the modified-document fields only apply when tipoCP is NC/ND (07, 08, 87, 88):
+// a value on any other type -> 429, empty on NC/ND -> 428.
 
 const EMOD = PVSIRE_RCE_MOD_ERROR_CODES;
 
-/**
- * Replica validaFechaEmisionMod RCE (línea 1431).
- *
- * Reglas:
- *  - Si tipoCDP en [07,08,87,88] (NC/ND):
- *    - Vacío → 428
- *    - Longitud != 10 → 402
- *    - Calendario inválido → 430
- *    - Fecha modif > período → 431
- *  - Si NO en NC/ND y fechaEmision no vacía → 429
- *
- * @example
- *   validaFechaEmisionModRCE('15/12/2024', '07', '202501')  // 0 (NC con fecha < período)
- *   validaFechaEmisionModRCE('', '07', '202501')             // 428 (obligatorio)
- *   validaFechaEmisionModRCE('15/02/2025', '07', '202501')   // 431 (después del período)
- *   validaFechaEmisionModRCE('15/12/2024', '01', '202501')   // 429 (factura no debe tener)
- *   validaFechaEmisionModRCE('', '01', '202501')             // 0 (factura sin fechaEmisionMod OK)
- */
 export function validaFechaEmisionModRCE(fechaEmision: string | null, codTipoCDP: string, PERIODO: string): number {
   const esNotaCD = PVSIRE_RCE_TIPO_CP_NOTAS.has(codTipoCDP);
   if (esNotaCD) {
@@ -2326,24 +1481,6 @@ export function validaFechaEmisionModRCE(fechaEmision: string | null, codTipoCDP
   return E.OK;
 }
 
-/**
- * Replica validaTipoCPMod RCE (línea 1456).
- *
- * Reglas:
- *  - Si tipoCP en NC/ND:
- *    - Vacío → 428
- *    - Longitud != 2 → 402
- *    - No alfanumérico → 403
- *    - Si valor es 02/03/12/13 → 432 (no puede ser de esos tipos)
- *  - Si NO NC/ND y valor presente → 429
- *
- * @example
- *   validaTipoCPModRCE('01', '07')  // 0 (NC referencia factura)
- *   validaTipoCPModRCE('02', '07')  // 432 (recibo honorarios prohibido como mod)
- *   validaTipoCPModRCE('03', '07')  // 432 (boleta prohibida como mod)
- *   validaTipoCPModRCE('', '07')    // 428
- *   validaTipoCPModRCE('01', '01')  // 429 (factura no debe tener tipoCPMod)
- */
 export function validaTipoCPModRCE(valor: string | null, tipoCP: string): number {
   const esNotaCD = PVSIRE_RCE_TIPO_CP_NOTAS.has(tipoCP);
   if (esNotaCD) {
@@ -2357,20 +1494,6 @@ export function validaTipoCPModRCE(valor: string | null, tipoCP: string): number
   return E.OK;
 }
 
-/**
- * Replica validaNumSerieCPMod RCE (línea 1501).
- *
- * Reglas:
- *  - Si tipoCP en NC/ND:
- *    - Vacío → 428
- *    - Validar serie contra el JSON oficial del tipoCPMod
- *  - Si NO NC/ND y valor → 429
- *
- * @example
- *   validaNumSerieCPModRCE('F001', '07', '01')  // 0 (NC ref factura F001)
- *   validaNumSerieCPModRCE('', '07', '01')      // 428
- *   validaNumSerieCPModRCE('F001', '01', '')    // 429 (factura no debe)
- */
 export function validaNumSerieCPModRCE(numSerie: string | null, tipoCP: string, tipoCPMod: string): number {
   const esNotaCD = PVSIRE_RCE_TIPO_CP_NOTAS.has(tipoCP);
   if (esNotaCD) {
@@ -2390,18 +1513,6 @@ export function validaNumSerieCPModRCE(numSerie: string | null, tipoCP: string, 
   return E.OK;
 }
 
-/**
- * Replica validaNumCPMod RCE (línea 1551).
- *
- * Reglas:
- *  - Si tipoCP en NC/ND:
- *    - Vacío → 428
- *    - Validar numCP contra el JSON oficial del tipoCP (no del tipoCPMod — verificar)
- *  - Si NO NC/ND y valor → 429
- *
- * NOTA: la línea 1551 del JAR consulta `validaciones.getComprobantes().filter(cp.getCodigo().equals(tipoCP))`
- * (no tipoCPMod). Esto puede ser un bug del JAR original o intencional. Se replica tal cual.
- */
 export function validaNumCPModRCE(numCPMod: string | null, tipoCP: string): number {
   const esNotaCD = PVSIRE_RCE_TIPO_CP_NOTAS.has(tipoCP);
   if (esNotaCD) {

@@ -43,7 +43,7 @@ describe('SettingsRepository', () => {
   });
 
   it('getApiKey descifra el valor guardado por setApiKey (round-trip)', async () => {
-    // Stub DB con storage simple: el setApiKey guarda ciphertext, getApiKey lo lee.
+    // In-memory DB stub: setApiKey stores ciphertext, getApiKey reads it back.
     let stored: string | null = null;
     mockHandler((sql, params) => {
       if (/INSERT OR REPLACE/.test(sql)) {
@@ -72,5 +72,52 @@ describe('SettingsRepository', () => {
     const persisted = setCall?.params[1] as string;
     expect(persisted).toMatch(/^enc:v1:/);
     expect(persisted).not.toContain('abc');
+  });
+
+  describe('verificación de la API Key', () => {
+    const storeInMemory = () => {
+      const rows = new Map<string, string>();
+      mockHandler((sql, params) => {
+        if (/INSERT OR REPLACE/.test(sql)) rows.set(params[0] as string, params[1] as string);
+        else if (/DELETE FROM app_settings/.test(sql)) rows.delete(params[0] as string);
+        else if (/SELECT value FROM app_settings/.test(sql)) {
+          const value = rows.get(params[0] as string);
+          return value === undefined ? [] : [{ value }];
+        }
+        return { rowsAffected: 1 };
+      });
+    };
+
+    it('guarda y lee la fecha de la última verificación', async () => {
+      storeInMemory();
+      const at = await repo.markApiKeyVerified(new Date('2026-12-03T14:05:00Z'));
+      expect(at).toBe('2026-12-03T14:05:00.000Z');
+      expect(await repo.getApiKeyVerifiedAt()).toBe(at);
+    });
+
+    it('cambiar la clave borra la verificación', async () => {
+      storeInMemory();
+      await repo.setApiKey('one');
+      await repo.markApiKeyVerified();
+      await repo.setApiKey('two');
+      expect(await repo.getApiKeyVerifiedAt()).toBeNull();
+    });
+
+    it('quitar la clave borra la verificación', async () => {
+      storeInMemory();
+      await repo.setApiKey('one');
+      await repo.markApiKeyVerified();
+      await repo.delete('peru_api_key');
+      expect(await repo.getApiKeyVerifiedAt()).toBeNull();
+    });
+
+    it('clearApiKeyVerified la borra sin tocar la clave', async () => {
+      storeInMemory();
+      await repo.setApiKey('one');
+      await repo.markApiKeyVerified();
+      await repo.clearApiKeyVerified();
+      expect(await repo.getApiKeyVerifiedAt()).toBeNull();
+      expect(await repo.getApiKey()).toBe('one');
+    });
   });
 });

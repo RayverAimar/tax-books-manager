@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
-import { Download, FileArchive, Loader2 } from 'lucide-react';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/components/ui/dialog';
+import { Download, Loader2 } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/shared/components/ui/dialog';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
-import { Label } from '@/shared/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/components/ui/select';
+import { Tabs, TabsList, TabsTrigger } from '@/shared/components/ui/tabs';
+import { FormRow } from '@/shared/components/common/forms/form-layout';
 import { showError, showInfo, showWarning, createShowInFolderAction, showSuccess } from '@/shared/lib/utils/toast';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeFile } from '@tauri-apps/plugin-fs';
@@ -17,14 +24,7 @@ interface BulkExportDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/**
- * Dialog for bulk exporting historical data to ZIP files
- *
- * Structure:
- * - Creates a ZIP file with two folders: compras/ and ventas/
- * - Each folder contains files named YYYYMM.{format}
- * - Supports CSV, TXT, and Excel formats
- */
+/** Exports every period into a ZIP with compras/ and ventas/ folders, each file named YYYYMM.{format}. */
 export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpenChange }) => {
   const { company } = useCompany();
   const [isProcessing, setIsProcessing] = useState(false);
@@ -47,7 +47,6 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
     setIsProcessing(true);
 
     try {
-      // Step 1: Get all available periods for this company
       showInfo('Cargando períodos...');
       const periodRepo = RepositoryFactory.getPeriodRepository();
 
@@ -56,7 +55,6 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
         periodRepo.getAvailablePeriods(company.id, 'purchases')
       ]);
 
-      // Get unique period codes
       const allPeriodCodes = new Set([...salesPeriods.map((p) => p.code), ...purchasesPeriods.map((p) => p.code)]);
 
       if (allPeriodCodes.size === 0) {
@@ -67,12 +65,10 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
         return;
       }
 
-      // Step 2: Load data for each period
       showInfo(`Cargando datos de ${allPeriodCodes.size} períodos...`);
       const salesRepo = RepositoryFactory.getSalesRepository();
       const purchasesRepo = RepositoryFactory.getPurchasesRepository();
 
-      // Load records for each period
       const periodsData: PeriodExportData[] = [];
       for (const periodCode of Array.from(allPeriodCodes)) {
         const [salesRecords, purchaseRecords] = await Promise.all([
@@ -87,7 +83,6 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
         });
       }
 
-      // Step 3: Generate ZIP file
       showInfo('Generando archivo ZIP...');
       const zipResult = await createBulkExportZip(periodsData, format);
 
@@ -101,7 +96,6 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
         return;
       }
 
-      // Step 4: Save ZIP file
       const zipFileName = `${fileName}.zip`;
       const filePath = await save({
         defaultPath: zipFileName,
@@ -118,7 +112,6 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
         return;
       }
 
-      // Convert Blob to Uint8Array
       const arrayBuffer = await zipResult.zipBlob.arrayBuffer();
       const uint8Array = new Uint8Array(arrayBuffer);
       await writeFile(filePath, uint8Array);
@@ -153,37 +146,31 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileArchive className="h-5 w-5 text-primary" />
-            Exportar Datos Históricos
-          </DialogTitle>
+          <DialogTitle>Exportar Datos Históricos</DialogTitle>
           <DialogDescription>
             Exporta todos tus registros de ventas y compras en un archivo ZIP estructurado
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          {/* Export Info */}
-          <div className="rounded-md border p-4 bg-muted/30 space-y-2">
-            <p className="text-sm font-semibold">El archivo ZIP contendrá:</p>
-            <ul className="ml-4 space-y-1 text-sm text-muted-foreground">
-              <li>
-                • Carpeta <strong>compras/</strong> con todos los registros de compras
-              </li>
-              <li>
-                • Carpeta <strong>ventas/</strong> con todos los registros de ventas
-              </li>
-              <li>• Archivos separados por período (YYYYMM.{format})</li>
-              <li>• Formato oficial SUNAT</li>
-            </ul>
+        <div className="space-y-4">
+          <div className="space-y-1 rounded-ctl bg-muted p-3 text-xs text-muted-foreground">
+            <p className="text-sm font-semibold text-foreground">El archivo ZIP contendrá:</p>
+            <p>
+              Carpeta <strong className="font-semibold text-foreground">compras/</strong> con todos los registros de
+              compras
+            </p>
+            <p>
+              Carpeta <strong className="font-semibold text-foreground">ventas/</strong> con todos los registros de
+              ventas
+            </p>
+            <p>Archivos separados por período (YYYYMM.{format})</p>
+            <p>Formato oficial SUNAT</p>
           </div>
 
-          {/* File Name Input */}
-          <div className="space-y-2">
-            <Label htmlFor="filename">Nombre del archivo</Label>
-            <div className="flex gap-2">
+          <FormRow label="Nombre del archivo" htmlFor="filename">
+            <div className="flex items-center gap-1.5">
               <Input
                 id="filename"
                 value={fileName}
@@ -191,68 +178,47 @@ export const BulkExportDialog: React.FC<BulkExportDialogProps> = ({ open, onOpen
                 placeholder="datos-historicos"
                 disabled={isProcessing}
               />
-              <span className="flex items-center text-sm text-muted-foreground">.zip</span>
+              <span className="text-sm text-muted-foreground">.zip</span>
             </div>
-          </div>
+          </FormRow>
 
-          {/* Format Selection */}
-          <div className="space-y-2">
-            <Label htmlFor="format">Formato de archivos</Label>
-            <Select
-              value={format}
-              onValueChange={(value) => setFormat(value as BulkExportFormat)}
-              disabled={isProcessing}
-            >
-              <SelectTrigger id="format">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="csv">
-                  <div className="flex items-center gap-2">
-                    <span>CSV</span>
-                    <span className="text-xs text-muted-foreground">(Valores separados por comas)</span>
-                  </div>
-                </SelectItem>
-                <SelectItem value="txt">
-                  <div className="flex items-center gap-2">
-                    <span>TXT</span>
-                    <span className="text-xs text-muted-foreground">(Archivo de texto plano)</span>
-                  </div>
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <FormRow label="Formato de archivos">
+            <Tabs value={format} onValueChange={(value) => setFormat(value as BulkExportFormat)}>
+              <TabsList aria-label="Formato de archivos" className="flex w-full">
+                <TabsTrigger value="csv" disabled={isProcessing} className="flex-1">
+                  CSV · separado por comas
+                </TabsTrigger>
+                <TabsTrigger value="txt" disabled={isProcessing} className="flex-1">
+                  TXT · texto plano
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </FormRow>
 
-          {/* Preview */}
-          <div className="rounded-md border p-3 bg-muted/20">
-            <p className="text-xs font-mono text-muted-foreground">
-              Archivo resultante: <strong>{fileName}.zip</strong>
-            </p>
-            <p className="text-xs font-mono text-muted-foreground mt-1">
-              Formato de archivos internos: <strong>.{format}</strong>
-            </p>
-          </div>
+          <p className="text-xs text-muted-foreground">
+            Archivo resultante: <strong className="font-semibold text-foreground">{fileName}.zip</strong> · Formato de
+            archivos internos: <strong className="font-semibold text-foreground">.{format}</strong>
+          </p>
         </div>
 
-        {/* Actions */}
-        <div className="flex justify-end gap-2">
+        <DialogFooter>
           <Button variant="outline" onClick={handleCancel} disabled={isProcessing}>
             Cancelar
           </Button>
           <Button onClick={handleExport} disabled={!fileName.trim() || isProcessing}>
             {isProcessing ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 Generando...
               </>
             ) : (
               <>
-                <Download className="mr-2 h-4 w-4" />
+                <Download />
                 Exportar
               </>
             )}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

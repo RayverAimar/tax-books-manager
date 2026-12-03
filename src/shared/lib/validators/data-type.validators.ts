@@ -1,45 +1,23 @@
-/**
- * Robust Data Type Validators
- *
- * Provides strict validation for INTEGER, FLOAT, DATE, and STRING data types
- * to ensure data integrity in the invoice management system.
- *
- * Key Features:
- * - INTEGER: Only whole numbers, no decimals allowed
- * - FLOAT: Decimal numbers with configurable precision
- * - DATE: Valid dates in DD/MM/YYYY format
- * - STRING: Text with optional length constraints
- */
-
 export interface ValidationResult {
   isValid: boolean;
   errorMessage?: string;
   sanitizedValue?: unknown;
 }
 
-/**
- * Validate INTEGER values
- * - Must be a whole number (no decimals)
- * - No scientific notation
- * - Optional min/max range
- */
 export function validateInteger(
   value: unknown,
   options?: { min?: number; max?: number; allowNull?: boolean }
 ): ValidationResult {
   const { min, max, allowNull = true } = options || {};
 
-  // Handle null/undefined
   if (value === null || value === undefined || value === '') {
     return allowNull
       ? { isValid: true, sanitizedValue: null }
       : { isValid: false, errorMessage: 'El valor no puede estar vacío' };
   }
 
-  // Convert to string for validation
   const strValue = String(value).trim();
 
-  // Check if contains decimal point or comma
   if (strValue.includes('.') || strValue.includes(',')) {
     return {
       isValid: false,
@@ -47,7 +25,6 @@ export function validateInteger(
     };
   }
 
-  // Check if it's a valid integer
   const numValue = Number(strValue);
 
   if (isNaN(numValue)) {
@@ -64,7 +41,6 @@ export function validateInteger(
     };
   }
 
-  // Check range
   if (min !== undefined && numValue < min) {
     return {
       isValid: false,
@@ -85,12 +61,6 @@ export function validateInteger(
   };
 }
 
-/**
- * Validate FLOAT values
- * - Allows decimal numbers
- * - Configurable decimal precision (default: 2)
- * - Optional min/max range
- */
 export function validateFloat(
   value: unknown,
   options?: {
@@ -102,17 +72,14 @@ export function validateFloat(
 ): ValidationResult {
   const { min, max, decimals = 2, allowNull = true } = options || {};
 
-  // Handle null/undefined
   if (value === null || value === undefined || value === '') {
     return allowNull
       ? { isValid: true, sanitizedValue: null }
       : { isValid: false, errorMessage: 'El valor no puede estar vacío' };
   }
 
-  // Convert to string, replace comma with dot for parsing
   const strValue = String(value).trim().replace(',', '.');
 
-  // Check if it's a valid number
   const numValue = Number(strValue);
 
   if (isNaN(numValue)) {
@@ -122,7 +89,6 @@ export function validateFloat(
     };
   }
 
-  // Check range
   if (min !== undefined && numValue < min) {
     return {
       isValid: false,
@@ -137,7 +103,6 @@ export function validateFloat(
     };
   }
 
-  // Round to specified decimal places
   const multiplier = Math.pow(10, decimals);
   const roundedValue = Math.round(numValue * multiplier) / multiplier;
 
@@ -147,12 +112,6 @@ export function validateFloat(
   };
 }
 
-/**
- * Validate DATE values
- * - Format: DD/MM/YYYY
- * - Validates actual calendar dates (no Feb 30, etc.)
- * - Optional min/max date range
- */
 export function validateDate(
   value: unknown,
   options?: {
@@ -163,7 +122,6 @@ export function validateDate(
 ): ValidationResult {
   const { minDate, maxDate, allowNull = true } = options || {};
 
-  // Handle null/undefined
   if (value === null || value === undefined || value === '') {
     return allowNull
       ? { isValid: true, sanitizedValue: null }
@@ -177,7 +135,6 @@ export function validateDate(
   } else {
     const strValue = String(value).trim();
 
-    // Accept flexible formats: D/M/YYYY, DD/M/YYYY, D/MM/YYYY, DD/MM/YYYY
     const dateRegex = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
     const match = strValue.match(dateRegex);
 
@@ -192,7 +149,6 @@ export function validateDate(
     const month = parseInt(match[2], 10);
     const year = parseInt(match[3], 10);
 
-    // Validate day and month ranges
     if (day < 1 || day > 31) {
       return {
         isValid: false,
@@ -207,10 +163,9 @@ export function validateDate(
       };
     }
 
-    // Create date (month is 0-indexed in JS)
     dateValue = new Date(year, month - 1, day);
 
-    // Validate it's a real date (handles Feb 30, Apr 31, etc.)
+    // Date rolls over invalid days (Feb 30 → Mar 2), so compare the parts back
     if (dateValue.getFullYear() !== year || dateValue.getMonth() !== month - 1 || dateValue.getDate() !== day) {
       return {
         isValid: false,
@@ -219,7 +174,6 @@ export function validateDate(
     }
   }
 
-  // Check range
   if (minDate && dateValue < minDate) {
     return {
       isValid: false,
@@ -240,11 +194,6 @@ export function validateDate(
   };
 }
 
-/**
- * Validate STRING values
- * - Optional length constraints
- * - Optional regex pattern
- */
 export function validateString(
   value: unknown,
   options?: {
@@ -257,7 +206,6 @@ export function validateString(
 ): ValidationResult {
   const { minLength, maxLength, pattern, patternDescription, allowNull = true } = options || {};
 
-  // Handle null/undefined
   if (value === null || value === undefined || value === '') {
     return allowNull
       ? { isValid: true, sanitizedValue: null }
@@ -266,7 +214,6 @@ export function validateString(
 
   const strValue = String(value).trim();
 
-  // Check length
   if (minLength !== undefined && strValue.length < minLength) {
     return {
       isValid: false,
@@ -281,7 +228,6 @@ export function validateString(
     };
   }
 
-  // Check pattern
   if (pattern && !pattern.test(strValue)) {
     return {
       isValid: false,
@@ -295,9 +241,6 @@ export function validateString(
   };
 }
 
-/**
- * Generic validator that routes to specific type validator
- */
 export function validateByDataType(
   value: unknown,
   dataType: 'string' | 'integer' | 'float' | 'date',
@@ -320,9 +263,6 @@ export function validateByDataType(
   }
 }
 
-/**
- * Helper: Format date as DD/MM/YYYY
- */
 function formatDateDDMMYYYY(date: Date): string {
   const day = String(date.getDate()).padStart(2, '0');
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -330,11 +270,6 @@ function formatDateDDMMYYYY(date: Date): string {
   return `${day}/${month}/${year}`;
 }
 
-/**
- * Parse user input and sanitize for database storage
- * This function ensures that user inputs are converted to the correct type
- * before being stored in the database.
- */
 export function parseAndSanitizeValue(value: unknown, dataType: 'string' | 'integer' | 'float' | 'date'): unknown {
   const result = validateByDataType(value, dataType);
 

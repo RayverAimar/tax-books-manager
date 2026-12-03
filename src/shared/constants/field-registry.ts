@@ -1,117 +1,57 @@
-/**
- * Centralized Field Registry
- *
- * This is the single source of truth for all field mappings across the application.
- * Maps SUNAT CSV headers → TypeScript fields → Database columns → Human-readable labels
- *
- * Architecture:
- * - SUNAT CSV Headers: Exact column names from official SUNAT format (unchanged)
- * - TypeScript Fields: camelCase names used in interfaces and React components
- * - Database Columns: snake_case names used in SQLite tables
- * - Display Labels: Human-readable labels for UI display
- */
-
 import type { SupportedDataType } from '@/shared/types/common.types';
 import type { SalesInvoice } from '@/features/sales/types/sales.types';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
 import type { SunatSalesFields, SunatPurchaseFields, CalculatedFields } from '@/shared/types/sunat.types';
 
-/**
- * Base field mapping interface for SUNAT import/export
- * Used for CSV import/export - only official SUNAT fields
- */
 interface BaseSunatFieldMapping {
-  /** SUNAT CSV header (exact format from official specification) */
   sunatHeader: string;
-  /** Database column name (snake_case) */
   dbColumn: string;
-  /** Human-readable label for UI */
   displayLabel: string;
-  /** Data type */
   dataType: SupportedDataType;
-  /** Field description */
   description: string;
   /**
-   * Si es true, al exportar este campo emite valor vacío sin importar lo que
-   * tenga en BD. Usar para posiciones SIRE que SUNAT completa automáticamente
-   * (RCE pos 38-41) — el archivo debe tener la columna pero vacía.
+   * Export an empty value regardless of the DB value, for SIRE positions SUNAT fills in itself (RCE pos 38-41): the
+   * file needs the column, empty.
    */
   sireAutoFilled?: boolean;
   /**
-   * Decimales a emitir al exportar valores numéricos. Por defecto 2 (importes).
-   * SIRE exige exactamente 3 para Tipo de Cambio (regex `^(?!0\.000)(\d\.\d{3})$`).
+   * Decimals to emit on export for numeric values; defaults to 2.
+   * SIRE requires exactly 3 for Tipo de Cambio (regex `^(?!0\.000)(\d\.\d{3})$`).
    */
   exportDecimals?: number;
 }
 
-/**
- * Base field mapping for table display
- * Used for DataTable columns - can include calculated fields
- * sunatHeader is optional because calculated fields don't come from CSV
- */
 interface BaseTableColumnMapping {
-  /** SUNAT CSV header (optional - calculated fields don't have this) */
   sunatHeader?: string;
-  /** Database column name (snake_case) */
   dbColumn: string;
-  /** Human-readable label for UI */
   displayLabel: string;
-  /** Data type */
   dataType: SupportedDataType;
-  /** Field description */
   description: string;
 }
 
-/**
- * Sales field mapping for import/export
- * Only includes official SUNAT fields (40 fields)
- */
 export interface SalesFieldMapping extends BaseSunatFieldMapping {
-  /** TypeScript field name (camelCase) - must be a key of SalesInvoice */
   tsField: keyof SalesInvoice;
 }
 
-/**
- * Purchase field mapping for import/export
- * Only includes official SUNAT fields (80 fields)
- */
 export interface PurchaseFieldMapping extends BaseSunatFieldMapping {
-  /** TypeScript field name (camelCase) - must be a key of PurchaseInvoice */
   tsField: keyof PurchaseInvoice;
 }
 
-/**
- * Sales table column mapping for DataTable display
- * Includes SUNAT fields + calculated fields (vatPercentage)
- */
 export interface SalesTableColumnMapping extends BaseTableColumnMapping {
-  /** TypeScript field name (camelCase) - must be a key of SalesInvoice */
   tsField: keyof SalesInvoice;
 }
 
-/**
- * Purchase table column mapping for DataTable display
- * Includes SUNAT fields + calculated fields (vatPercentage)
- */
 export interface PurchaseTableColumnMapping extends BaseTableColumnMapping {
-  /** TypeScript field name (camelCase) - must be a key of PurchaseInvoice */
   tsField: keyof PurchaseInvoice;
 }
 
-/**
- * Generic field mapping (for backwards compatibility)
- */
 export type FieldMapping = SalesFieldMapping | PurchaseFieldMapping;
 
 /**
- * SALES SUNAT COLUMNS MAPPING — RVIE (50 fields)
- * Estructura conforme al Anexo 3 de la RS 112-2021/SUNAT
- * Excel oficial: cpe.sunat.gob.pe/estructura-de-archivos (verificado 2026-05-12)
- *
- * IMPORTANTE: headers byte-a-byte como el Excel oficial (tildes, dobles espacios y todo)
+ * Headers must match the official Excel byte for byte (accents, double spaces and all). Structure per Anexo 3 of RS
+ * 112-2021/SUNAT.
  */
 export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
-  // Datos del contribuyente (4 campos)
   {
     sunatHeader: 'RUC',
     tsField: 'ruc',
@@ -121,9 +61,8 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'RUC del contribuyente emisor (11 dígitos)'
   },
   {
-    // TODO: SIRE define este campo como "ID" alfanumérico hasta 1500. Hoy
-    // mapeamos businessName por compatibilidad; cuando definamos la semántica
-    // (Task #7), cambiar a un campo dedicado.
+    // TODO: SIRE defines this field as an alphanumeric "ID" up to 1500 chars. For now we map
+    // businessName for compatibility; switch to a dedicated field once its semantics are defined (Task #7).
     sunatHeader: 'ID',
     tsField: 'businessName',
     dbColumn: 'business_name',
@@ -148,7 +87,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Sequential correlative number assigned by SUNAT'
   },
 
-  // Voucher Information (6 fields)
   {
     sunatHeader: 'Fecha de emisión',
     tsField: 'issueDate',
@@ -198,7 +136,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Final number for voucher ranges'
   },
 
-  // Customer Information (3 fields)
   {
     sunatHeader: 'Tipo Doc Identidad',
     tsField: 'customerDocType',
@@ -224,7 +161,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Nombre o razón social del cliente (SIRE: sin tilde y con doble espacio en header)'
   },
 
-  // Export Operations (1 field)
   {
     sunatHeader: 'Valor Facturado Exportación',
     tsField: 'exportValue',
@@ -234,7 +170,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Billed export value'
   },
 
-  // Tax Amounts (6 fields)
   {
     sunatHeader: 'BI Gravada',
     tsField: 'taxableBase',
@@ -284,7 +219,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Unaffected amount'
   },
 
-  // Other Taxes (5 fields)
   {
     sunatHeader: 'ISC',
     tsField: 'selectiveConsumptionTax',
@@ -326,7 +260,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Sum of other applicable taxes'
   },
 
-  // Totals (1 field)
   {
     sunatHeader: 'Total CP',
     tsField: 'totalAmount',
@@ -336,7 +269,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Total voucher amount including all taxes'
   },
 
-  // Currency Information (2 fields)
   {
     sunatHeader: 'Moneda',
     tsField: 'currency',
@@ -355,7 +287,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     exportDecimals: 3
   },
 
-  // Modified Voucher Reference (4 fields)
   {
     sunatHeader: 'Fecha Emision Doc Modificado',
     tsField: 'modifiedVoucherDate',
@@ -389,7 +320,6 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'Number of the voucher being modified'
   },
 
-  // ID de proyecto de operadores (1 campo, pos 33)
   {
     sunatHeader: 'ID Proyecto Operadores Atribución',
     tsField: 'attributionProjectId',
@@ -399,11 +329,10 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
     description: 'ID del proyecto de operadores de atribución'
   },
 
-  // CLU1..CLU17 — campos de libre uso del contribuyente (pos 34-50)
-  // Nota: los campos PLE clásico (Tipo de Nota, Est. Comp, Valor FOB Embarcado,
-  // Valor OP Gratuitas, Tipo Operación, DAM/CP) no son parte de la estructura RVIE
-  // de SIRE — se mantienen en el tipo SunatSalesFields para compatibilidad pero
-  // no se exportan.
+  // CLU1..CLU17: free-use fields (pos 34-50).
+  // The classic PLE fields (Tipo de Nota, Est. Comp, Valor FOB Embarcado, Valor OP Gratuitas,
+  // Tipo Operación, DAM/CP) are not part of the SIRE RVIE structure: they stay in the
+  // SunatSalesFields type for compatibility but are not exported.
   ...Array.from({ length: 17 }, (_, i) => {
     const n = i + 1;
     return {
@@ -417,20 +346,8 @@ export const SALES_SUNAT_COLUMNS_MAPPING: readonly SalesFieldMapping[] = [
   })
 ] as const;
 
-/**
- * PURCHASE SUNAT COLUMNS MAPPING (80 fields)
- * Based on SUNAT Electronic Purchase Registry (RCE)
- * Used for CSV import/export - official SUNAT fields only
- *
- * IMPORTANT: SUNAT headers are case-sensitive and must match official format exactly
- * Headers verified against real CSV file: /data/historical-migration-data/compras/202408.csv
- *
- * Includes:
- * - 41 core fields (buyer, voucher, supplier, taxes, currency, etc.)
- * - 39 Free-Use Code fields (CLU1-CLU39)
- */
+/** SUNAT headers are case-sensitive and must match the official format exactly. */
 export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
-  // Buyer Information (4 fields)
   {
     sunatHeader: 'RUC',
     tsField: 'ruc',
@@ -464,7 +381,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'Sequential correlative number assigned by SUNAT'
   },
 
-  // Voucher Information (7 fields)
   {
     sunatHeader: 'Fecha de emisión',
     tsField: 'issueDate',
@@ -522,7 +438,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'Ending voucher number (for ranges)'
   },
 
-  // Supplier Information (3 fields)
   {
     sunatHeader: 'Tipo Doc Identidad',
     tsField: 'supplierDocType',
@@ -548,7 +463,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'Supplier full name or business name'
   },
 
-  // Tax Bases - Taxed Operations (6 fields)
   {
     sunatHeader: 'BI Gravado DG',
     tsField: 'taxableBaseTaxed',
@@ -598,7 +512,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'VAT amount for untaxed operations without right to tax credit'
   },
 
-  // Additional Tax Amounts (5 fields)
   {
     sunatHeader: 'Valor Adq. NG',
     tsField: 'nonTaxableValue',
@@ -640,7 +553,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'Total voucher amount including all taxes'
   },
 
-  // Currency Information (2 fields)
   {
     sunatHeader: 'Moneda',
     tsField: 'currency',
@@ -659,7 +571,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     exportDecimals: 3
   },
 
-  // Modified Voucher Reference (5 fields)
   {
     sunatHeader: 'Fecha Emisión Doc Modificado',
     tsField: 'modifiedVoucherDate',
@@ -701,7 +612,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     description: 'Number of the voucher being modified'
   },
 
-  // Classification (9 fields)
   {
     sunatHeader: 'Clasif de Bss y Sss',
     tsField: 'goodsServicesClass',
@@ -742,9 +652,9 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     dataType: 'string',
     description: 'CAR original (referencia a comprobante original cuando se trata de NC/ND)'
   },
-  // SIRE pos 38-41: SUNAT los completa automáticamente con la propuesta. En TXT
-  // (sin cabecera) van como celdas vacías. En CSV (uso interno) usamos placeholders
-  // descriptivos para evitar que el parser deduplique columnas con header vacío.
+  // SIRE pos 38-41: SUNAT fills these in automatically from the propuesta. In TXT (no header)
+  // they go out as empty cells. In CSV (internal use) we use descriptive placeholders so the
+  // parser does not deduplicate columns with an empty header.
   {
     sunatHeader: 'SIRE_AUTO_38',
     tsField: 'detraction',
@@ -782,7 +692,6 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
     sireAutoFilled: true
   },
 
-  // Free-Use Codes (CLU1-CLU39) - 39 fields
   ...Array.from({ length: 39 }, (_, i) => {
     const num = i + 1;
     return {
@@ -796,21 +705,7 @@ export const PURCHASE_SUNAT_COLUMNS_MAPPING: readonly PurchaseFieldMapping[] = [
   })
 ] as const;
 
-/**
- * ============================================================================
- * TABLE COLUMN MAPPINGS (for DataTable display)
- * ============================================================================
- * These extend the SUNAT field registries to include calculated fields
- * that should be displayed in tables but are NOT part of import/export
- */
-
-/**
- * SALES TABLE COLUMNS MAPPING (40 SUNAT fields + 1 calculated field)
- * Extends SALES_SUNAT_COLUMNS_MAPPING with calculated fields
- * Used for DataTable display
- */
 export const SALES_TABLE_COLUMNS_MAPPING: readonly SalesTableColumnMapping[] = [
-  // Include all SUNAT fields (40 fields)
   ...SALES_SUNAT_COLUMNS_MAPPING.map(
     (field) =>
       ({
@@ -823,9 +718,7 @@ export const SALES_TABLE_COLUMNS_MAPPING: readonly SalesTableColumnMapping[] = [
       }) as SalesTableColumnMapping
   ),
 
-  // Add calculated fields (not in CSV import/export)
   {
-    // No sunatHeader - this is a calculated field
     tsField: 'vatPercentage',
     dbColumn: 'vat_percentage',
     displayLabel: '% IGV',
@@ -834,13 +727,7 @@ export const SALES_TABLE_COLUMNS_MAPPING: readonly SalesTableColumnMapping[] = [
   }
 ] as const;
 
-/**
- * PURCHASE TABLE COLUMNS MAPPING (80 SUNAT fields + 1 calculated field)
- * Extends PURCHASE_SUNAT_COLUMNS_MAPPING with calculated fields
- * Used for DataTable display
- */
 export const PURCHASE_TABLE_COLUMNS_MAPPING: readonly PurchaseTableColumnMapping[] = [
-  // Include all SUNAT fields (80 fields)
   ...PURCHASE_SUNAT_COLUMNS_MAPPING.map(
     (field) =>
       ({
@@ -853,9 +740,7 @@ export const PURCHASE_TABLE_COLUMNS_MAPPING: readonly PurchaseTableColumnMapping
       }) as PurchaseTableColumnMapping
   ),
 
-  // Add calculated fields (not in CSV import/export)
   {
-    // No sunatHeader - this is a calculated field
     tsField: 'vatPercentage',
     dbColumn: 'vat_percentage',
     displayLabel: '% IGV',
@@ -864,52 +749,48 @@ export const PURCHASE_TABLE_COLUMNS_MAPPING: readonly PurchaseTableColumnMapping
   }
 ] as const;
 
-/**
- * Creatable Sales Invoice type (for create operations)
- * Composition: SUNAT fields (40) + Calculated fields (1)
- * Excludes system fields: id, createdAt, updatedAt
- */
 export type CreatableSalesInvoice = SunatSalesFields & CalculatedFields;
 
-/**
- * Creatable Purchase Invoice type (for create operations)
- * Composition: SUNAT fields (80) + Calculated fields (1)
- * Excludes system fields: id, createdAt, updatedAt
- */
 export type CreatablePurchaseInvoice = SunatPurchaseFields & CalculatedFields;
 
-/**
- * Updatable field names for Sales (keys only)
- * Composition: SUNAT fields (40) + Calculated fields (1)
- * Excludes system fields: id, createdAt, updatedAt
- */
 export type UpdatableSalesFields = keyof CreatableSalesInvoice;
 
-/**
- * Updatable field names for Purchases (keys only)
- * Composition: SUNAT fields (80) + Calculated fields (1)
- * Excludes system fields: id, createdAt, updatedAt
- */
 export type UpdatablePurchaseFields = keyof CreatablePurchaseInvoice;
 
-/**
- * Allowed field names for Sales records (SUNAT fields + calculated fields)
- * Automatically derived from SALES_TABLE_COLUMNS_MAPPING
- * Used for validation in updateField() and updateFields() methods
- *
- * Note: Does NOT include system fields (id, createdAt, updatedAt)
- */
 export const SALES_ALLOWED_FIELDS: ReadonlyArray<UpdatableSalesFields> = SALES_TABLE_COLUMNS_MAPPING.map(
   (m) => m.tsField
 ) as ReadonlyArray<UpdatableSalesFields>;
 
-/**
- * Allowed field names for Purchase records (SUNAT fields + calculated fields)
- * Automatically derived from PURCHASE_TABLE_COLUMNS_MAPPING
- * Used for validation in updateField() and updateFields() methods
- *
- * Note: Does NOT include system fields (id, createdAt, updatedAt)
- */
 export const PURCHASE_ALLOWED_FIELDS: ReadonlyArray<UpdatablePurchaseFields> = PURCHASE_TABLE_COLUMNS_MAPPING.map(
   (m) => m.tsField
 ) as ReadonlyArray<UpdatablePurchaseFields>;
+
+export const SALES_TOTAL_FIELDS: readonly (keyof SalesInvoice)[] = [
+  'exportValue',
+  'taxableBase',
+  'taxableBaseDiscount',
+  'vatAmount',
+  'vatDiscount',
+  'exemptAmount',
+  'unaffectedAmount',
+  'selectiveConsumptionTax',
+  'riceVatBase',
+  'riceVat',
+  'plasticBagTax',
+  'otherTaxes',
+  'totalAmount'
+];
+
+export const PURCHASE_TOTAL_FIELDS: readonly (keyof PurchaseInvoice)[] = [
+  'taxableBaseTaxed',
+  'vatAmountTaxed',
+  'taxableBaseMixed',
+  'vatAmountMixed',
+  'taxableBaseUntaxed',
+  'vatAmountUntaxed',
+  'nonTaxableValue',
+  'selectiveConsumptionTax',
+  'plasticBagTax',
+  'otherTaxes',
+  'totalAmount'
+];

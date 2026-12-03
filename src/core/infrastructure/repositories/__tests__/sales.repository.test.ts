@@ -73,7 +73,7 @@ describe('SalesRepository', () => {
       try {
         await repo.create(1, '202401', aSalesInvoice());
       } catch {
-        // ignore mapping errors — we only care about transaction SQL
+        // mapping errors are irrelevant; only the transaction SQL matters
       }
       const calls = getExecuteCalls().map((c) => c.sql);
       expect(calls.some((s) => s.startsWith('BEGIN'))).toBe(true);
@@ -223,5 +223,20 @@ describe('SalesRepository', () => {
       const lastSelect = calls[calls.length - 1];
       expect(lastSelect?.sql).toMatch(/SELECT \* FROM sales_records WHERE id = \? AND company_id = \?/);
     });
+  });
+
+  it('deleteMany borra solo los ids dados del periodo, sin reescribirlo', async () => {
+    mockHandler(() => ({ rowsAffected: 2 }));
+    await repo.deleteMany(1, '202401', [7, 9]);
+
+    const deletes = getExecuteCalls().filter((c) => /DELETE FROM sales_records/.test(c.sql));
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].params).toEqual([1, '202401', 7, 9]);
+    expect(getExecuteCalls().some((c) => /INSERT INTO sales_records/.test(c.sql))).toBe(false);
+  });
+
+  it('deleteMany no toca la base sin ids', async () => {
+    await repo.deleteMany(1, '202401', []);
+    expect(getExecuteCalls()).toHaveLength(0);
   });
 });

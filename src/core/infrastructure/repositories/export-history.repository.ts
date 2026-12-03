@@ -4,7 +4,7 @@ import type {
   ExportHistoryEntry,
   ExportHistoryRepository as ExportHistoryRepositoryContract
 } from '@/core/domain/repositories/export-history.repository';
-import type { InvoiceType } from '@/shared/types/invoice.types';
+import type { InvoiceType, ExportFormat } from '@/shared/types/invoice.types';
 
 interface ExportHistoryRow {
   id: number;
@@ -64,13 +64,21 @@ export class ExportHistoryRepository implements ExportHistoryRepositoryContract 
     return rows.map(this.mapToEntity);
   }
 
+  async listForPeriod(companyId: number, type: InvoiceType, period: string): Promise<ExportHistoryEntry[]> {
+    const rows = await this.db.select<ExportHistoryRow>(
+      `SELECT * FROM export_history WHERE company_id = ? AND type = ? AND period = ? ORDER BY created_at DESC`,
+      [companyId, type, period]
+    );
+    return rows.map(this.mapToEntity);
+  }
+
   private mapToEntity(row: ExportHistoryRow): ExportHistoryEntry {
     return {
       id: row.id,
       companyId: row.company_id,
       type: row.type as InvoiceType,
       period: row.period,
-      format: row.format as 'csv' | 'txt',
+      format: row.format as ExportFormat,
       opportunity: row.opportunity,
       correlative: row.correlative,
       recordCount: row.record_count,

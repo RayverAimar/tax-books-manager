@@ -1,10 +1,3 @@
-/**
- * Shared types for import operations
- */
-
-/**
- * Import result
- */
 export interface ImportResult<T> {
   success: boolean;
   data: T[];
@@ -12,9 +5,6 @@ export interface ImportResult<T> {
   warnings: string[];
 }
 
-/**
- * Import options for configuring import behavior
- */
 export interface ImportOptions {
   delimiter?: string;
   requiredColumns?: string[];

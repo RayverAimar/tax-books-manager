@@ -62,7 +62,6 @@ describe('PeriodUtils', () => {
     it('returns at least one period in most-recent-first order', () => {
       const periods = PeriodUtils.getAvailablePeriods();
       expect(periods.length).toBeGreaterThan(0);
-      // Sorted desc by code
       for (let i = 1; i < periods.length; i++) {
         expect(Number(periods[i - 1].code)).toBeGreaterThan(Number(periods[i].code));
       }

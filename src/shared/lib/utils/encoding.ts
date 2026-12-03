@@ -1,10 +1,9 @@
 /**
- * Decode file bytes auto-detecting between UTF-8 (with/without BOM) and Windows-1252.
+ * Decodes file bytes, detecting UTF-8 (with or without BOM) vs Windows-1252.
  *
- * Sistemas contables peruanos comunes (Concar, ContaSIS, Excel ES en Windows) exportan
- * en Windows-1252/Latin-1. Si forzamos UTF-8 los acentos quedan como caracteres de
- * reemplazo silenciosos. Esta función prueba UTF-8 estricto primero y cae a Windows-1252
- * si encuentra bytes inválidos.
+ * Common Peruvian accounting systems (Concar, ContaSIS, Excel ES on Windows) export
+ * Windows-1252/Latin-1, and forcing UTF-8 would silently turn accents into replacement
+ * characters. Tries strict UTF-8 first and falls back to Windows-1252 on invalid bytes.
  */
 export function decodeFileBytes(bytes: Uint8Array): { text: string; encoding: 'utf-8' | 'windows-1252' } {
   try {

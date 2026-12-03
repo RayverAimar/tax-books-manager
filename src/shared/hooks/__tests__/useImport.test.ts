@@ -42,6 +42,6 @@ describe('useImport', () => {
 
     const { result } = renderHook(() => useImport('purchases'));
     const out = await act(async () => result.current.handleImport('txt'));
-    expect(out).toBeDefined(); // even if invalid the hook returns the ImportResult
+    expect(out).toBeDefined();
   });
 });

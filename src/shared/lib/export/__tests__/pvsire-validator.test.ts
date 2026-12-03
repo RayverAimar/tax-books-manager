@@ -1,8 +1,6 @@
-/**
- * Tests del validador PVSIRE-parity contra los códigos de error esperados
- * del JAR original (ValidacionParametricoRVIE.java).
- *
- * Cada test verifica que el comportamiento coincide byte-a-byte con PVSIRE 1.7.0.
+/*
+ * Checks the PVSIRE-parity validator against the error codes of the original JAR
+ * (ValidacionParametricoRVIE.java), byte for byte as in PVSIRE 1.7.0.
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -396,10 +394,6 @@ describe('getCodigoTipoDoc', () => {
   });
 });
 
-// ============================================================================
-// Helpers de monto
-// ============================================================================
-
 describe('isZeroDecimal', () => {
   it.each([
     ['0', true],
@@ -434,10 +428,6 @@ describe('validarFormatoMonto', () => {
   });
 });
 
-// ============================================================================
-// Validadores de importes (todos siguen patrón estándar)
-// ============================================================================
-
 describe('validarMontoEstandar — patrón usado por 7 validators', () => {
   describe('factura (01) — solo positivos', () => {
     it('positivo válido → 0', () => {
@@ -462,8 +452,8 @@ describe('validarMontoEstandar — patrón usado por 7 validators', () => {
       expect(validaValorMtoExonerado('0.00', '07')).toBe(E.OK);
     });
     it('positivo en NC → 221 (NC solo admite valor negativo o cero)', () => {
-      // NC busca con validarDecimales tipo 2 (NEG_NUMBER); positivo no matchea.
-      // Luego isZeroDecimal('50.00') = false → retorna 221.
+      // NC looks up validarDecimales type 2 (NEG_NUMBER), so a positive amount does not match;
+      // then isZeroDecimal('50.00') is false → 221.
       expect(validaValorMtoExonerado('50.00', '07')).toBe(E.VALOR_NO_ES_CERO_NI_VALIDO);
     });
   });
@@ -562,10 +552,6 @@ describe('validaValorDsctoBI / validaValorDsctoIGVIPM (alias de BI/IGV)', () => 
   });
 });
 
-// ============================================================================
-// Campos de libre uso e identificadores
-// ============================================================================
-
 describe('validaCLU', () => {
   it('vacío → 0 (opcional)', () => {
     expect(validaCLU('')).toBe(E.OK);
@@ -605,10 +591,6 @@ describe('validaIdProyecto', () => {
   });
 });
 
-// ============================================================================
-// Validadores de documento modificado (Notas de Crédito / Débito)
-// ============================================================================
-
 describe('validaFechaEmisionModUni', () => {
   it('formato y período válidos → 0', () => {
     expect(validaFechaEmisionModUni('05/01/2025', '15/01/2025', '202501')).toBe(E.OK);
@@ -623,7 +605,7 @@ describe('validaFechaEmisionModUni', () => {
     expect(validaFechaEmisionModUni('20/01/2025', '15/01/2025', '202501')).toBe(234);
   });
   it('modif posterior al período (sin fecha emisión) → 208', () => {
-    // Sin fecha emisión válida no se chequea 234; pasa a 208
+    // Without a valid issue date 234 is not checked; falls through to 208
     expect(validaFechaEmisionModUni('15/02/2025', '', '202501')).toBe(E.FECHA_MAYOR_PERIODO);
   });
 });
@@ -717,10 +699,6 @@ describe('validaNumCPMod (lista)', () => {
     expect(validaNumCPMod('00000001', '01', '', '')).toBe(224);
   });
 });
-
-// ============================================================================
-// Validadores RCE específicos (compras)
-// ============================================================================
 
 describe('validaCAR (RCE)', () => {
   it('vacío → 0 (correcto en reemplazo)', () => {
@@ -851,10 +829,6 @@ describe('Campos que deben ir VACÍOS en reemplazo (CAR Orig, Detracción, Tipo 
   });
 });
 
-// ============================================================================
-// Validadores RCE basados en JSON oficial (validacionesRCE.json)
-// ============================================================================
-
 describe('validaAnioEmisionRCE', () => {
   it('factura sin año → 0 (no requerido)', () => {
     expect(validaAnioEmisionRCE('', '01', '202501')).toBe(E.OK);
@@ -920,7 +894,7 @@ describe('validaNumCPRCE (basado en JSON oficial)', () => {
     expect(validaNumCPRCE('12345678', '04', 'E001')).toBe(E.OK);
   });
   it('liquidación compras serie L también acepta hasta 8 (RCE no diferencia)', () => {
-    // En RCE el JSON usa el mismo regex independiente de la serie
+    // In RCE the JSON uses the same regex regardless of the series
     expect(validaNumCPRCE('12345678', '04', 'L001')).toBe(E.OK);
   });
   it('tipo 00 (otros) → 0 sin validar regex', () => {
@@ -930,10 +904,6 @@ describe('validaNumCPRCE (basado en JSON oficial)', () => {
     expect(validaNumCPRCE('000000001', '01', 'F001')).toBe(ERCE.LONGITUD_RCE);
   });
 });
-
-// ============================================================================
-// Validadores de importes RCE (BI DG, IGV DG, BI DGNG, etc.)
-// ============================================================================
 
 describe('Importes RCE (validarMontoRCE pattern)', () => {
   describe('factura (01) — solo positivos', () => {
@@ -1072,7 +1042,6 @@ describe('validaPeriodoRCE', () => {
 
 describe('validaFechaEmisionRCE', () => {
   it('reemplazo (origen=3) con fecha dentro del período → 0', () => {
-    // En reemplazo de propuesta la regla especial NO aplica
     expect(validaFechaEmisionRCE('15/01/2025', '01', 'F001', '202501', '3')).toBe(E.OK);
   });
   it('vacía → 401', () => {
@@ -1088,11 +1057,11 @@ describe('validaFechaEmisionRCE', () => {
     expect(validaFechaEmisionRCE('15/02/2025', '01', 'F001', '202501', '3')).toBe(412);
   });
   it('importación (origen != 3) con factura electrónica en período → 412', () => {
-    // Regla especial: importar comprobante electrónico que ya está en el período actual
+    // Special rule: importing an electronic comprobante already in the current period
     expect(validaFechaEmisionRCE('15/01/2025', '01', 'F001', '202501', '1')).toBe(412);
   });
   it('importación (origen != 3) con factura física en período → 0', () => {
-    // Las facturas físicas (serie numérica) no aplican la regla electrónica
+    // Physical facturas (numeric series) are exempt from the electronic rule
     expect(validaFechaEmisionRCE('15/01/2025', '01', '0001', '202501', '1')).toBe(E.OK);
   });
 });
@@ -1105,10 +1074,6 @@ describe('validaInconsistencia', () => {
     expect(validaInconsistencia('1')).toBe(ERCE.DEBE_IR_VACIO);
   });
 });
-
-// ============================================================================
-// Validadores RCE comunes (RUC, Razón Social, Moneda, Tipo Cambio)
-// ============================================================================
 
 describe('validaRucDeclaranteRCE', () => {
   it('válido y coincide → 0', () => {
@@ -1262,10 +1227,6 @@ describe('validaRazonSocialClienteRCE', () => {
     expect(validaRazonSocialClienteRCE('X'.repeat(1501), '6', '', '01')).toBe(ERCE.LONGITUD_RCE);
   });
 });
-
-// ============================================================================
-// Validadores RCE Doc Modificado (NC/ND)
-// ============================================================================
 
 describe('validaFechaEmisionModRCE', () => {
   it('NC (07) con fecha dentro de período → 0', () => {

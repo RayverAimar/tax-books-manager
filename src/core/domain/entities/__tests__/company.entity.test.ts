@@ -9,7 +9,6 @@ describe('CompanyValidation.isValidRuc', () => {
   });
 
   it('validates check digit (Peruvian algorithm)', () => {
-    // Compute a valid RUC for "1234567890X"
     const base = '1234567890';
     const factors = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
     let sum = 0;

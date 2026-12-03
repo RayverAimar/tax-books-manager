@@ -10,7 +10,7 @@ vi.mock('@/core/presentation/contexts/period.context', () => ({
 }));
 
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { DeclaredToggle } from '../DeclaredToggle';
+import { DeclaredStrip, DeclaredToggle } from '../DeclaredToggle';
 import { aCompany } from '@/test/helpers/factories';
 
 describe('DeclaredToggle', () => {
@@ -41,5 +41,18 @@ describe('DeclaredToggle', () => {
     render(<DeclaredToggle type="sales" />);
     fireEvent.click(screen.getByRole('switch'));
     await waitFor(() => expect(toggleDeclared).toHaveBeenCalledWith(7, 'sales'));
+  });
+
+  it('el aviso de periodo declarado permite desmarcarlo', async () => {
+    const toggleDeclared = vi.fn().mockResolvedValue(undefined);
+    useCompanyMock.mockReturnValue({ company: aCompany({ id: 7 }) });
+    usePeriodMock.mockReturnValue({
+      period: { code: '202509', salesDeclared: false, purchasesDeclared: true },
+      toggleDeclared
+    });
+    render(<DeclaredStrip type="purchases" />);
+    expect(screen.getByText(/Septiembre 2025 está declarado a SUNAT/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Desmarcar'));
+    await waitFor(() => expect(toggleDeclared).toHaveBeenCalledWith(7, 'purchases'));
   });
 });

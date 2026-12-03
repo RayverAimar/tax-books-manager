@@ -14,7 +14,7 @@ describe('PeriodRepository', () => {
   it('getAvailablePeriods marca hasData a partir de la DB', async () => {
     const { PeriodUtils } = await import('@/core/domain/entities/period.entity');
     const available = PeriodUtils.getAvailablePeriods();
-    const dbCode = available[0].code; // pick a code that PeriodUtils produces
+    const dbCode = available[0].code;
     mockHandler((sql) => {
       if (sql.startsWith('SELECT code')) {
         return [{ code: dbCode, record_count: 5, last_modified: '2024-01-15T00:00:00Z', declared: 1 }];
@@ -96,10 +96,52 @@ describe('PeriodRepository', () => {
     expect(calls.some((c) => /ON CONFLICT/.test(c.sql))).toBe(true);
   });
 
-  it('setDeclared actualiza la fila correcta', async () => {
+  it('setDeclared marca la fila correcta, guarda cuándo y conserva la conciliación con SIRE', async () => {
     mockHandler(() => ({ rowsAffected: 1 }));
     await repo.setDeclared(1, '202401', 'sales', true);
     const updateCall = getExecuteCalls().find((c) => /UPDATE periods/.test(c.sql));
-    expect(updateCall?.params).toEqual([1, expect.any(String), 1, '202401', 'sales']);
+    expect(updateCall?.params).toEqual([
+      1,
+      expect.any(String),
+      expect.any(String),
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      '202401',
+      'sales'
+    ]);
+  });
+
+  it('desmarcar declarado borra la fecha y la conciliación con SIRE', async () => {
+    mockHandler(() => ({ rowsAffected: 1 }));
+    await repo.setDeclared(1, '202401', 'sales', false);
+    const updateCall = getExecuteCalls().find((c) => /UPDATE periods/.test(c.sql));
+    expect(updateCall?.params).toEqual([0, null, expect.any(String), 0, 0, 0, 0, 0, 1, '202401', 'sales']);
+  });
+
+  it('saveSireCheck guarda el resumen de la conciliación en el periodo', async () => {
+    mockHandler(() => ({ rowsAffected: 1 }));
+    const check = await repo.saveSireCheck(1, '202510', 'purchases', {
+      fileName: 'propuesta.zip',
+      recordCount: 66,
+      totalAmount: 6271.81,
+      pending: 2
+    });
+    const updateCall = getExecuteCalls().find((c) => /sire_checked_at = \?/.test(c.sql));
+    expect(updateCall?.params).toEqual([
+      expect.any(String),
+      'propuesta.zip',
+      66,
+      6271.81,
+      2,
+      expect.any(String),
+      1,
+      '202510',
+      'purchases'
+    ]);
+    expect(check.pending).toBe(2);
   });
 });

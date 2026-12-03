@@ -64,7 +64,6 @@ describe('useExport', () => {
     const err = captured as InstanceType<typeof SireValidationError>;
     expect(err.validation.totalErrors).toBeGreaterThan(0);
     expect(err.validation.ok).toBe(false);
-    // No debe haber escrito el archivo si la validación falló
     expect(writeFile).not.toHaveBeenCalled();
   });
 

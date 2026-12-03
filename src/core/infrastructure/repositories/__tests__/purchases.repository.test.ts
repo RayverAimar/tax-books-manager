@@ -97,4 +97,19 @@ describe('PurchasesRepository', () => {
     mockHandler(() => []);
     expect(await repo.getById(1, 1)).toBeNull();
   });
+
+  it('deleteMany borra solo los ids dados del periodo, sin reescribirlo', async () => {
+    mockHandler(() => ({ rowsAffected: 2 }));
+    await repo.deleteMany(1, '202401', [7, 9]);
+
+    const deletes = getExecuteCalls().filter((c) => /DELETE FROM purchase_records/.test(c.sql));
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].params).toEqual([1, '202401', 7, 9]);
+    expect(getExecuteCalls().some((c) => /INSERT INTO purchase_records/.test(c.sql))).toBe(false);
+  });
+
+  it('deleteMany no toca la base sin ids', async () => {
+    await repo.deleteMany(1, '202401', []);
+    expect(getExecuteCalls()).toHaveLength(0);
+  });
 });

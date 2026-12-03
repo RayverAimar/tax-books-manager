@@ -1,17 +1,8 @@
-/**
- * Test data factories — deterministic, overridable.
- *
- * Use these instead of inlining 80-field objects in tests.
- */
-
 import type { SalesInvoice } from '@/features/sales/types/sales.types';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
 import type { Company } from '@/core/domain/entities/company.entity';
 import type { Period } from '@/core/domain/entities/period.entity';
 
-/**
- * Builds a SalesInvoice with sensible defaults. Pass `overrides` to vary fields.
- */
 export function aSalesInvoice(overrides: Partial<SalesInvoice> = {}): SalesInvoice {
   return {
     id: 1,
@@ -62,9 +53,6 @@ export function aSalesInvoice(overrides: Partial<SalesInvoice> = {}): SalesInvoi
   } as SalesInvoice;
 }
 
-/**
- * Builds a PurchaseInvoice with defaults. Includes all 39 freeUseFieldN as null.
- */
 export function aPurchaseInvoice(overrides: Partial<PurchaseInvoice> = {}): PurchaseInvoice {
   const freeUseFields: Record<string, string | null> = {};
   for (let i = 1; i <= 39; i++) {
@@ -76,7 +64,7 @@ export function aPurchaseInvoice(overrides: Partial<PurchaseInvoice> = {}): Purc
     ruc: '20131312955',
     businessName: 'EMPRESA EJEMPLO SAC',
     period: '202401',
-    // SIRE: CAR debe ir vacío en reemplazo de propuesta
+    // SIRE: CAR must be empty when replacing a "propuesta"
     sunatCorrelative: null,
     issueDate: '2024-01-15',
     dueDate: null,
@@ -111,7 +99,7 @@ export function aPurchaseInvoice(overrides: Partial<PurchaseInvoice> = {}): Purc
     participationPercentage: null,
     municipalBingoTax: null,
     carExportImportIndicator: null,
-    // SIRE: pos 38-41 deben ir vacíos (SUNAT los autocompleta)
+    // SIRE: positions 38-41 must be empty (SUNAT fills them in)
     detraction: null,
     noteType: null,
     voucherStatus: null,
@@ -124,9 +112,6 @@ export function aPurchaseInvoice(overrides: Partial<PurchaseInvoice> = {}): Purc
   } as unknown as PurchaseInvoice;
 }
 
-/**
- * Builds a Company entity with defaults.
- */
 export function aCompany(overrides: Partial<Company> = {}): Company {
   return {
     id: 1,
@@ -138,9 +123,6 @@ export function aCompany(overrides: Partial<Company> = {}): Company {
   };
 }
 
-/**
- * Builds a Period entity with defaults.
- */
 export function aPeriod(overrides: Partial<Period> = {}): Period {
   return {
     id: 1,
@@ -152,6 +134,8 @@ export function aPeriod(overrides: Partial<Period> = {}): Period {
     totalAmount: 0,
     lastModified: null,
     declared: false,
+    declaredAt: null,
+    sireCheck: null,
     createdAt: new Date('2024-01-01T00:00:00Z'),
     updatedAt: new Date('2024-01-01T00:00:00Z'),
     ...overrides

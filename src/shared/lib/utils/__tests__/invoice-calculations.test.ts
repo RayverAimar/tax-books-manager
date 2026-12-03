@@ -90,7 +90,6 @@ describe('calculatePurchaseRelatedFields', () => {
     });
     const result = calculatePurchaseRelatedFields(inv, 'vatPercentage', 18);
     expect(result.vatPercentage).toBe(18);
-    // Ratios should be preserved
     expect(result.taxableBaseTaxed).toBeGreaterThan(0);
     expect(result.taxableBaseMixed).toBeGreaterThan(0);
     expect(result.taxableBaseUntaxed).toBeGreaterThan(0);

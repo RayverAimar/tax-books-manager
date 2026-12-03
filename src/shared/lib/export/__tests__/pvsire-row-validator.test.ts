@@ -1,7 +1,3 @@
-/**
- * Tests del orquestador de validación a nivel de fila (RVIE / RCE).
- * Verifica integración de los validadores individuales contra comprobantes completos.
- */
 import { describe, it, expect } from 'vitest';
 import { validateRvieRow, validateRceRow, validateForPvsire } from '../pvsire-row-validator';
 import { aSalesInvoice, aPurchaseInvoice } from '@/test/helpers/factories';
@@ -60,7 +56,7 @@ describe('validateRceRow', () => {
       ruc: '20131312955',
       businessName: 'EMPRESA SAC',
       period: '202501',
-      sunatCorrelative: null, // CAR debe ir vacío en reemplazo
+      sunatCorrelative: null, // CAR must be empty on replacement
       issueDate: '2025-01-15',
       voucherType: '01',
       voucherSeries: 'F001',
@@ -134,7 +130,7 @@ describe('validateRceRow', () => {
 describe('validateForPvsire (batch)', () => {
   it('todas las filas válidas → ok=true', () => {
     const invoices = [aSalesInvoice(), aSalesInvoice({ id: 2, voucherNumber: '00000002' })];
-    const r = validateForPvsire(invoices, 'sales', '202401'); // default factory period
+    const r = validateForPvsire(invoices, 'sales', '202401');
     expect(r.ok).toBe(true);
     expect(r.totalErrors).toBe(0);
     expect(r.rowResults).toHaveLength(2);

@@ -1,12 +1,17 @@
 import JSZip from 'jszip';
+import Papa from 'papaparse';
+import { resolveColumns, SALES_HEADER_PROFILE, PURCHASE_HEADER_PROFILE } from './sunat-headers';
 import { SALES_SUNAT_COLUMNS_MAPPING, PURCHASE_SUNAT_COLUMNS_MAPPING } from '@/shared/constants/field-registry';
 import type { InvoiceType } from '@/shared/types/invoice.types';
 import { RepositoryFactory } from '@/core/infrastructure/repositories/repository.factory';
 import { emitDataImported } from '@/shared/lib/events/data-events';
+import { foreignRucs } from './foreign-ruc';
+import { decodeFileBytes } from '@/shared/lib/utils/encoding';
+import { splitByExisting } from '@/shared/lib/sire/reconcile';
+import type { ImportResult } from './import-types';
+import type { SalesInvoice } from '@/features/sales/types/sales.types';
+import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
 
-/**
- * File info extracted from ZIP
- */
 export interface ZipFileInfo {
   path: string;
   period: string;
@@ -14,26 +19,18 @@ export interface ZipFileInfo {
   content: string;
 }
 
-/**
- * Validation error for a specific file
- */
 export interface FileValidationError {
   filePath: string;
   error: string;
 }
 
-/**
- * Collision info for a period
- */
 export interface PeriodCollision {
   period: string;
   type: InvoiceType;
   existingRecordCount: number;
+  declared: boolean;
 }
 
-/**
- * Result of ZIP validation
- */
 export interface ZipValidationResult {
   success: boolean;
   filesProcessed: number;
@@ -41,20 +38,16 @@ export interface ZipValidationResult {
   validatedFiles?: ZipFileInfo[];
 }
 
-/**
- * Result of bulk import with collision detection
- */
 export interface BulkImportResult {
   success: boolean;
   filesProcessed: number;
   recordsImported: number;
+  /** Vouchers left out when appending because the period already had them. */
+  recordsSkipped: number;
   errors: FileValidationError[];
   periodCollisions: PeriodCollision[];
 }
 
-/**
- * Get current period in YYYYMM format
- */
 function getCurrentPeriod(): string {
   const now = new Date();
   const year = now.getFullYear();
@@ -62,11 +55,7 @@ function getCurrentPeriod(): string {
   return `${year}${month}`;
 }
 
-/**
- * Validate period format and range
- */
 function validatePeriod(period: string): { valid: boolean; error?: string } {
-  // Check format YYYYMM
   if (!/^\d{6}$/.test(period)) {
     return {
       valid: false,
@@ -76,7 +65,6 @@ function validatePeriod(period: string): { valid: boolean; error?: string } {
 
   const month = parseInt(period.substring(4, 6));
 
-  // Validate month
   if (month < 1 || month > 12) {
     return {
       valid: false,
@@ -84,7 +72,6 @@ function validatePeriod(period: string): { valid: boolean; error?: string } {
     };
   }
 
-  // Check minimum period (202408)
   if (period < '202408') {
     return {
       valid: false,
@@ -92,7 +79,6 @@ function validatePeriod(period: string): { valid: boolean; error?: string } {
     };
   }
 
-  // Check if period is in the future
   const currentPeriod = getCurrentPeriod();
   if (period > currentPeriod) {
     return {
@@ -104,86 +90,47 @@ function validatePeriod(period: string): { valid: boolean; error?: string } {
   return { valid: true };
 }
 
-/**
- * Validate CSV/TXT headers against SUNAT format
- */
+/** Accepts the app's columns, the SIRE proposal's, or a headerless SIRE TXT by its width. */
 function validateFileHeaders(
   content: string,
   type: 'sales' | 'purchases',
   filePath: string
 ): { valid: boolean; error?: string } {
-  // Get first line (headers)
-  const lines = content.trim().split('\n');
-  if (lines.length === 0) {
-    return {
-      valid: false,
-      error: `Archivo ${filePath} está vacío`
-    };
+  const firstLine =
+    content
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/, 1)[0]
+      ?.trim() ?? '';
+  if (!firstLine) {
+    return { valid: false, error: `Archivo ${filePath} está vacío` };
   }
 
-  const headerLine = lines[0].trim();
-  const headers = headerLine.split(',').map((h) => h.trim().replace(/^"|"$/g, ''));
-
-  // Get expected headers
-  const expectedHeaders =
+  const delimiter = filePath.toLowerCase().endsWith('.txt') ? '|' : ',';
+  const firstRow = Papa.parse<string[]>(firstLine, { delimiter, header: false }).data[0] ?? [];
+  const { mappings, profile } =
     type === 'sales'
-      ? SALES_SUNAT_COLUMNS_MAPPING.map((m) => m.sunatHeader)
-      : PURCHASE_SUNAT_COLUMNS_MAPPING.map((m) => m.sunatHeader);
+      ? { mappings: SALES_SUNAT_COLUMNS_MAPPING, profile: SALES_HEADER_PROFILE }
+      : { mappings: PURCHASE_SUNAT_COLUMNS_MAPPING, profile: PURCHASE_HEADER_PROFILE };
+  const resolution = resolveColumns(firstRow, mappings, profile);
 
-  const expectedCount = expectedHeaders.length;
-
-  // Check column count
-  if (headers.length !== expectedCount) {
-    return {
-      valid: false,
-      error:
-        `Archivo ${filePath} tiene ${headers.length} columnas, ` +
-        `se esperaban ${expectedCount} columnas del formato SUNAT`
-    };
+  if (resolution.error) {
+    return { valid: false, error: `Archivo ${filePath}: ${resolution.error}` };
   }
-
-  // Check if headers match (case-insensitive, trimmed)
-  const missingHeaders: string[] = [];
-  const extraHeaders: string[] = [];
-
-  for (const expected of expectedHeaders) {
-    const found = headers.some((h) => h.toLowerCase().trim() === expected.toLowerCase().trim());
-    if (!found) {
-      missingHeaders.push(expected);
-    }
+  const problems: string[] = [];
+  if (resolution.missing.length > 0) {
+    const suffix = resolution.missing.length > 5 ? '...' : '';
+    problems.push(`  - Columnas faltantes: ${resolution.missing.slice(0, 5).join(', ')}${suffix}`);
   }
-
-  for (const header of headers) {
-    const found = expectedHeaders.some((e) => e.toLowerCase().trim() === header.toLowerCase().trim());
-    if (!found) {
-      extraHeaders.push(header);
-    }
+  if (resolution.unknown.length > 0) {
+    const suffix = resolution.unknown.length > 5 ? '...' : '';
+    problems.push(`  - Columnas no reconocidas: ${resolution.unknown.slice(0, 5).join(', ')}${suffix}`);
   }
-
-  if (missingHeaders.length > 0 || extraHeaders.length > 0) {
-    let errorMsg = `Archivo ${filePath} no cumple con el formato SUNAT:\n`;
-    if (missingHeaders.length > 0) {
-      const missing = missingHeaders.slice(0, 5).join(', ');
-      const suffix = missingHeaders.length > 5 ? '...' : '';
-      errorMsg += `  - Columnas faltantes: ${missing}${suffix}\n`;
-    }
-    if (extraHeaders.length > 0) {
-      const extra = extraHeaders.slice(0, 5).join(', ');
-      const suffix = extraHeaders.length > 5 ? '...' : '';
-      errorMsg += `  - Columnas extra: ${extra}${suffix}`;
-    }
-    return {
-      valid: false,
-      error: errorMsg.trim()
-    };
+  if (problems.length > 0) {
+    return { valid: false, error: `Archivo ${filePath} no cumple con el formato SUNAT:\n${problems.join('\n')}` };
   }
-
   return { valid: true };
 }
 
-/**
- * Process ZIP file and extract structured data (validation only)
- */
 export async function processZipFile(file: File): Promise<ZipValidationResult> {
   const result: ZipValidationResult = {
     success: false,
@@ -192,22 +139,17 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
   };
 
   try {
-    // Load ZIP file
     const zip = await JSZip.loadAsync(file);
     const files: ZipFileInfo[] = [];
 
-    // Extract files from ZIP
     for (const [path, zipEntry] of Object.entries(zip.files)) {
-      // Skip directories
       if (zipEntry.dir) continue;
 
-      // Skip hidden files like .DS_Store
       if (path.includes('/.') || path.startsWith('.')) continue;
 
-      // Parse path: can be compras/YYYYMM.csv or parent-folder/compras/YYYYMM.csv
+      // Accepts compras/YYYYMM.csv or parent-folder/compras/YYYYMM.csv
       const pathParts = path.split('/').filter((p) => p.length > 0);
 
-      // Need at least 2 parts: folder/file or parent/folder/file
       if (pathParts.length < 2) {
         result.errors.push({
           filePath: path,
@@ -216,11 +158,9 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
         continue;
       }
 
-      // Get the last two parts (folder/file)
       const fileName = pathParts[pathParts.length - 1];
       const folder = pathParts[pathParts.length - 2].toLowerCase();
 
-      // Validate folder name (case-insensitive)
       if (folder !== 'compras' && folder !== 'ventas') {
         result.errors.push({
           filePath: path,
@@ -231,8 +171,7 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
 
       const type = folder === 'compras' ? 'purchases' : 'sales';
 
-      // Validate file extension
-      if (!fileName.endsWith('.csv') && !fileName.endsWith('.txt')) {
+      if (!/\.(csv|txt)$/i.test(fileName)) {
         result.errors.push({
           filePath: path,
           error: `Formato de archivo no soportado: ${fileName}. Solo se aceptan .csv y .txt`
@@ -240,8 +179,7 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
         continue;
       }
 
-      // Extract period from filename (remove extension)
-      const periodMatch = fileName.match(/^(\d{6})\.(csv|txt)$/);
+      const periodMatch = fileName.match(/^(\d{6})\.(csv|txt)$/i);
       if (!periodMatch) {
         result.errors.push({
           filePath: path,
@@ -252,7 +190,6 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
 
       const period = periodMatch[1];
 
-      // Validate period
       const periodValidation = validatePeriod(period);
       if (!periodValidation.valid) {
         result.errors.push({
@@ -262,10 +199,8 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
         continue;
       }
 
-      // Read file content
-      const content = await zipEntry.async('text');
+      const content = decodeFileBytes(await zipEntry.async('uint8array')).text;
 
-      // Validate headers
       const headerValidation = validateFileHeaders(content, type, path);
       if (!headerValidation.valid) {
         result.errors.push({
@@ -283,7 +218,6 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
       });
     }
 
-    // If no valid files found
     if (files.length === 0) {
       result.errors.push({
         filePath: '',
@@ -297,7 +231,7 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
 
     return {
       ...result,
-      validatedFiles: files // Return validated files for further processing
+      validatedFiles: files
     };
   } catch (error) {
     result.errors.push({
@@ -308,25 +242,21 @@ export async function processZipFile(file: File): Promise<ZipValidationResult> {
   }
 }
 
-/**
- * Check for period collisions in the database
- */
 export async function checkPeriodCollisions(files: ZipFileInfo[], companyId: number): Promise<PeriodCollision[]> {
   const periodRepo = RepositoryFactory.getPeriodRepository();
   const collisions: PeriodCollision[] = [];
 
   for (const file of files) {
-    // Get available periods for this type
     const availablePeriods = await periodRepo.getAvailablePeriods(companyId, file.type);
 
-    // Check if period exists and has data
     const existingPeriod = availablePeriods.find((p) => p.code === file.period && p.hasData);
 
     if (existingPeriod) {
       collisions.push({
         period: file.period,
         type: file.type,
-        existingRecordCount: existingPeriod.recordCount || 0
+        existingRecordCount: existingPeriod.recordCount || 0,
+        declared: Boolean(existingPeriod.declared)
       });
     }
   }
@@ -334,10 +264,26 @@ export async function checkPeriodCollisions(files: ZipFileInfo[], companyId: num
   return collisions;
 }
 
-/**
- * Import validated files into the database
- * @param overwriteDecisions - Map of period+type to 'overwrite' or 'append'
- */
+async function parseZipFile(file: ZipFileInfo): Promise<ImportResult<SalesInvoice | PurchaseInvoice>> {
+  const isTxt = file.path.toLowerCase().endsWith('.txt');
+  if (file.type === 'sales') {
+    const { importSalesCSV, importSalesTXT } = await import('@/features/sales/lib/sales-import');
+    return (isTxt ? importSalesTXT : importSalesCSV)(file.content);
+  }
+  const { importPurchasesCSV, importPurchasesTXT } = await import('@/features/purchases/lib/purchases-import');
+  return (isTxt ? importPurchasesTXT : importPurchasesCSV)(file.content);
+}
+
+/** RUCs across the ZIP that are not the company's, to ask before mixing another taxpayer's books in. */
+export async function findForeignRucs(files: ZipFileInfo[], companyRuc: string): Promise<string[]> {
+  const found = new Set<string>();
+  for (const file of files) {
+    const parsed = await parseZipFile(file);
+    foreignRucs(parsed.data, companyRuc).forEach((ruc) => found.add(ruc));
+  }
+  return [...found];
+}
+
 export async function importValidatedFiles(
   files: ZipFileInfo[],
   companyId: number,
@@ -347,69 +293,38 @@ export async function importValidatedFiles(
     success: false,
     filesProcessed: 0,
     recordsImported: 0,
+    recordsSkipped: 0,
     errors: [],
     periodCollisions: []
   };
 
-  const { importSalesCSV } = await import('@/features/sales/lib/sales-import');
-  const { importPurchasesCSV } = await import('@/features/purchases/lib/purchases-import');
-  const salesRepo = RepositoryFactory.getSalesRepository();
-  const purchasesRepo = RepositoryFactory.getPurchasesRepository();
-
   for (const file of files) {
     try {
-      const fileKey = `${file.period}-${file.type}`;
-      const userDecision = overwriteDecisions.get(fileKey);
-
-      // If user chose 'append', we don't support it yet
-      if (userDecision === 'append') {
+      const parsed = await parseZipFile(file);
+      if (!parsed.success || !parsed.data) {
         result.errors.push({
           filePath: file.path,
-          error: `Período ${file.period} omitido - modo append no implementado aún`
+          error: parsed.errors?.[0] || `Error al importar ${file.type === 'sales' ? 'ventas' : 'compras'}`
         });
         continue;
       }
 
-      // If no decision, it means there was no collision - just import as new data
-      // If decision is 'overwrite', the save functions will delete existing data first
-
-      // Import the file
-      if (file.type === 'sales') {
-        const importResult = await importSalesCSV(file.content);
-
-        if (!importResult.success || !importResult.data) {
-          result.errors.push({
-            filePath: file.path,
-            error: importResult.errors?.[0] || 'Error al importar ventas'
-          });
-          continue;
-        }
-
-        // replacePeriodRecords automatically deletes existing records (overwrite)
-        await salesRepo.replacePeriodRecords(companyId, file.period, importResult.data);
-        result.recordsImported += importResult.data.length;
-
-        // Emit data change event to notify Dashboard and other components
-        emitDataImported('sales', file.period, importResult.data.length, 'bulk-zip');
+      const repo =
+        file.type === 'sales' ? RepositoryFactory.getSalesRepository() : RepositoryFactory.getPurchasesRepository();
+      let saved = parsed.data;
+      if (overwriteDecisions.get(`${file.period}-${file.type}`) === 'append') {
+        // Only vouchers the period lacks go in, so re-importing a month never duplicates it.
+        const existing = await repo.getAll(companyId, file.period);
+        const split = splitByExisting(file.type, existing, parsed.data);
+        saved = split.fresh;
+        result.recordsSkipped += split.repeated.length;
+        await repo.appendRecords(companyId, file.period, saved as SalesInvoice[] & PurchaseInvoice[]);
       } else {
-        const importResult = await importPurchasesCSV(file.content);
-
-        if (!importResult.success || !importResult.data) {
-          result.errors.push({
-            filePath: file.path,
-            error: importResult.errors?.[0] || 'Error al importar compras'
-          });
-          continue;
-        }
-
-        // replacePeriodRecords automatically deletes existing records (overwrite)
-        await purchasesRepo.replacePeriodRecords(companyId, file.period, importResult.data);
-        result.recordsImported += importResult.data.length;
-
-        // Emit data change event to notify Dashboard and other components
-        emitDataImported('purchases', file.period, importResult.data.length, 'bulk-zip');
+        // replacePeriodRecords deletes the period's existing records first.
+        await repo.replacePeriodRecords(companyId, file.period, saved as SalesInvoice[] & PurchaseInvoice[]);
       }
-
+      result.recordsImported += saved.length;
+      emitDataImported(file.type, file.period, saved.length, 'bulk-zip');
       result.filesProcessed++;
     } catch (error) {
       result.errors.push({

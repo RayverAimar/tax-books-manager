@@ -1,18 +1,15 @@
-import type { InvoiceType } from '@/shared/types/invoice.types';
+import type { InvoiceType, ExportFormat } from '@/shared/types/invoice.types';
 
 /**
- * Registro de un archivo exportado para SUNAT.
- *
- * Se persiste cada vez que el usuario genera un TXT/CSV exitosamente.
- * Sirve para auditoría: si SUNAT impugna un envío, el contribuyente puede
- * probar con `file_hash` (SHA-256) qué archivo exacto se subió.
+ * Exported SUNAT file, saved on every successful TXT/CSV export so the taxpayer can prove by `file_hash` (SHA-256)
+ * which exact file was submitted if SUNAT disputes it.
  */
 export interface ExportHistoryEntry {
   id: number;
   companyId: number;
   type: InvoiceType;
   period: string;
-  format: 'csv' | 'txt';
+  format: ExportFormat;
   opportunity: string | null;
   correlative: string | null;
   recordCount: number;
@@ -25,8 +22,9 @@ export interface ExportHistoryEntry {
 export type CreateExportHistoryDto = Omit<ExportHistoryEntry, 'id' | 'createdAt'>;
 
 export interface ExportHistoryRepository {
-  /** Registra una exportación recién completada. */
   create(dto: CreateExportHistoryDto): Promise<ExportHistoryEntry>;
-  /** Lista exports de una empresa, los más recientes primero. */
   listByCompany(companyId: number, limit?: number): Promise<ExportHistoryEntry[]>;
+
+  /** Every export of one book and period, newest first: what SIRE already received for it. */
+  listForPeriod(companyId: number, type: InvoiceType, period: string): Promise<ExportHistoryEntry[]>;
 }

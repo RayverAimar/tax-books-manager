@@ -1,28 +1,16 @@
 /**
- * Reglas paramétricas RCE cargadas del JSON oficial de PVSIRE 1.7.0.
- *
- * Source: pvsire-rce-rules.json (copia byte-a-byte de json/validacionesRCE.json del JAR).
- *
- * Estructura:
- *  - paises: lista de países (codigo, descripcion)
- *  - docIdentidad: 11 tipos de documento de identidad con sus reglas
- *  - comprobantes: 54 tipos de comprobante con reglas de serie/numCp
- *  - monedas: 277 monedas ISO 4217
- *  - aduanas: 39 códigos de aduana DAM/DSI
+ * RCE parametric rules loaded from the official PVSIRE 1.7.0 JSON (byte-for-byte copy of json/validacionesRCE.json in
+ * the JAR).
  */
 import rules from './pvsire-rce-rules.json';
-
-// ============================================================================
-// Tipos
-// ============================================================================
 
 export interface PvsireSerieRule {
   obligatorio: boolean;
   longitud: number;
   exactitud: boolean;
-  /** Regex que aplica si la serie es de comprobante electrónico (ej. E001, F001) */
+  /** Regex that applies when the serie is of an electronic comprobante (e.g. E001, F001) */
   validacionElectronico: string;
-  /** Regex que aplica si la serie es de comprobante físico (contingencia) */
+  /** Regex that applies when the serie is of a physical comprobante (contingency) */
   validacionFisico: string;
 }
 
@@ -30,7 +18,7 @@ export interface PvsireNumCpRule {
   obligatorio: boolean;
   longitud: number;
   exactitud: boolean;
-  /** Regex de validación. Puede contener "[MAXIMO]" como placeholder a reemplazar */
+  /** Validation regex. May contain "[MAXIMO]" as a placeholder to replace */
   validacion: string;
   numerico: boolean;
 }
@@ -76,10 +64,6 @@ interface PvsireRulesRoot {
 
 const data = rules as PvsireRulesRoot;
 
-// ============================================================================
-// Maps por código para lookup O(1)
-// ============================================================================
-
 export const PVSIRE_RCE_COMPROBANTES: Map<string, PvsireComprobanteRule> = new Map(
   data.comprobantes.map((c) => [c.codigo, c])
 );
@@ -94,20 +78,10 @@ export const PVSIRE_RCE_ADUANAS: Set<string> = new Set(data.aduanas.map((a) => a
 
 export const PVSIRE_RCE_PAISES: Set<string> = new Set(data.paises.map((p) => p.numero));
 
-// ============================================================================
-// Listas útiles
-// ============================================================================
-
-/**
- * Tipos CP que requieren año de emisión (DAM/DSI y variantes).
- * Source: ValidacionParametricoRCE.validaAnioEmision línea 387-410.
- */
+/** CP types that require an issue year (DAM/DSI and variants). */
 export const PVSIRE_RCE_TIPOS_CON_ANIO = new Set(['50', '51', '52', '53', '54']);
 
-/**
- * Tipos CP admitidos para numCP con regex numérico positivo.
- * Source: ValidacionParametricoRCE.validaNumCP línea 411-430.
- */
+/** CP types accepted for numCP with a positive numeric regex. */
 export const PVSIRE_RCE_TIPOS_NUMCP_NUMERICO = new Set([
   '01',
   '02',

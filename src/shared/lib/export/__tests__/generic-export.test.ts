@@ -77,9 +77,9 @@ describe('exportToTXT', () => {
   it('genera SOLO filas de datos (SIRE no espera cabecera en TXT)', () => {
     const txt = exportToTXT([aSalesInvoice()], mappings);
     const rows = txt.split('\n');
-    expect(rows).toHaveLength(1); // sin cabecera
+    expect(rows).toHaveLength(1);
     expect(rows[0].split('|')).toHaveLength(3);
-    expect(rows[0]).toMatch(/^\d{11}\|/); // empieza con RUC, no con header
+    expect(rows[0]).toMatch(/^\d{11}\|/);
   });
 
   it('respeta sireAutoFilled emitiendo vacío', () => {

@@ -16,10 +16,8 @@ export function useImport<T extends InvoiceType>(type: T) {
       setIsImporting(true);
       setProgress(10);
 
-      // Determine allowed extensions based on format
       const extensions = format === 'csv' ? ['csv'] : ['txt'];
 
-      // Open file dialog
       const filePath = await open({
         multiple: false,
         filters: [
@@ -37,18 +35,15 @@ export function useImport<T extends InvoiceType>(type: T) {
 
       setProgress(30);
 
-      // Read file
       const fileContent = await readFile(filePath as string);
       setProgress(50);
 
-      // Decode content with auto-detection (UTF-8 strict, fallback to Windows-1252
-      // for files exported by sistemas contables como Concar o Excel ES en Windows)
+      // UTF-8 strict with Windows-1252 fallback, for files exported by accounting systems like Concar or Excel ES on
+      // Windows
       const { text: textContent } = decodeFileBytes(fileContent);
 
       let result: ImportResult<InvoiceMap<T>>;
 
-      // Call appropriate import function based on type AND format
-      // CSV files use comma delimiter, TXT files use pipe delimiter
       if (type === 'sales') {
         result =
           format === 'csv'

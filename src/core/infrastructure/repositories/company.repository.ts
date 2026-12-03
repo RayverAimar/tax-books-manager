@@ -4,14 +4,6 @@ import { CompanyValidation } from '@/core/domain/entities/company.entity';
 import type { CompanyRepository as CompanyRepositoryContract } from '@/core/domain/repositories';
 import { setActiveCompanyId } from '@/shared/lib/storage/local-storage';
 
-/**
- * Company Repository (SQLite Implementation)
- * Handles all database operations for companies
- *
- * Implements the CompanyRepository contract defined in the domain layer.
- * This allows switching between different data sources (SQLite, REST API, etc.)
- * without changing the application code.
- */
 export class CompanyRepository implements CompanyRepositoryContract {
   private db: DatabaseService;
 
@@ -19,11 +11,7 @@ export class CompanyRepository implements CompanyRepositoryContract {
     this.db = DatabaseService.getInstance();
   }
 
-  /**
-   * Creates a new company
-   */
   async create(dto: CreateCompanyDto): Promise<Company> {
-    // Validate input
     if (!CompanyValidation.isValidRuc(dto.ruc)) {
       throw new Error('RUC inválido. Debe tener 11 dígitos y un dígito verificador válido.');
     }
@@ -40,7 +28,6 @@ export class CompanyRepository implements CompanyRepositoryContract {
 
       const newCompanyId = result.lastInsertId as number;
 
-      // Set as active company (saves to localStorage only)
       setActiveCompanyId(newCompanyId);
 
       return await this.getById(newCompanyId);
@@ -52,9 +39,6 @@ export class CompanyRepository implements CompanyRepositoryContract {
     }
   }
 
-  /**
-   * Gets a company by ID
-   */
   async getById(id: number): Promise<Company> {
     const results = await this.db.select<Company>(
       `SELECT
@@ -75,9 +59,6 @@ export class CompanyRepository implements CompanyRepositoryContract {
     return this.mapToEntity(results[0]);
   }
 
-  /**
-   * Gets all companies
-   */
   async getAll(): Promise<Company[]> {
     const results = await this.db.select<Company>(
       `SELECT
@@ -93,9 +74,6 @@ export class CompanyRepository implements CompanyRepositoryContract {
     return results.map(this.mapToEntity);
   }
 
-  /**
-   * Updates a company
-   */
   async update(id: number, businessName: string): Promise<Company> {
     if (!CompanyValidation.isValidBusinessName(businessName)) {
       throw new Error('Razón social inválida');
@@ -106,17 +84,11 @@ export class CompanyRepository implements CompanyRepositoryContract {
     return await this.getById(id);
   }
 
-  /**
-   * Checks if any company exists
-   */
   async hasAnyCompany(): Promise<boolean> {
     const result = await this.db.select<{ count: number }>(`SELECT COUNT(*) as count FROM companies`);
     return result[0].count > 0;
   }
 
-  /**
-   * Maps database row to entity
-   */
   private mapToEntity(row: Company): Company {
     return {
       id: row.id,

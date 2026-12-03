@@ -1,11 +1,22 @@
 import { DatabaseService } from '../database/database.service';
+import { InvoiceQueryBuilder } from './invoice-query';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
-import type { PurchasesRepository as IPurchasesRepository } from '@/core/domain/repositories/invoice.repository';
+import type {
+  PurchasesRepository as IPurchasesRepository,
+  InvoicePageQuery,
+  InvoiceSummary
+} from '@/core/domain/repositories/invoice.repository';
 import type { PeriodRepository } from '@/core/domain/repositories';
 import { PeriodUtils } from '@/core/domain/entities/period.entity';
 import { queryCache } from '@/shared/lib/cache/query-cache';
-import { PURCHASE_RECORD_COLUMNS, PURCHASES_BATCH_SIZE } from '@/shared/constants/database.constants';
 import {
+  PURCHASE_RECORD_COLUMNS,
+  PURCHASES_BATCH_SIZE,
+  SQLITE_MAX_VARIABLES
+} from '@/shared/constants/database.constants';
+import {
+  PURCHASE_TOTAL_FIELDS,
+  PURCHASE_TABLE_COLUMNS_MAPPING,
   PURCHASE_ALLOWED_FIELDS,
   PURCHASE_SUNAT_COLUMNS_MAPPING,
   type CreatablePurchaseInvoice
@@ -13,37 +24,21 @@ import {
 import { camelToSnake } from '@/shared/lib/utils/case-converter';
 import { RepositoryFactory } from '@/core/infrastructure/repositories/repository.factory';
 
-/**
- * Purchases Repository
- * Handles all database operations for purchase_records table
- *
- * This repository implements the Single Responsibility Principle:
- * it ONLY manages the purchase_records table and delegates period metadata
- * updates to PeriodRepository.
- *
- * API is consistent with SalesRepository for maintainability.
- */
 export class PurchasesRepository implements IPurchasesRepository {
   private db: DatabaseService;
   private periodRepo: PeriodRepository;
+  private query: InvoiceQueryBuilder;
 
   constructor() {
     this.db = DatabaseService.getInstance();
     this.periodRepo = RepositoryFactory.getPeriodRepository();
+    this.query = new InvoiceQueryBuilder(this.db, {
+      table: 'purchase_records',
+      fields: PURCHASE_TABLE_COLUMNS_MAPPING,
+      totalFields: PURCHASE_TOTAL_FIELDS
+    });
   }
 
-  /**
-   * ===== CREATE OPERATIONS =====
-   */
-
-  /**
-   * Creates a single purchase record
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param invoice - Purchase invoice data (without id, createdAt, updatedAt)
-   * @returns Created invoice with generated ID
-   */
   async create(companyId: number, periodCode: string, invoice: CreatablePurchaseInvoice): Promise<PurchaseInvoice> {
     if (!PeriodUtils.isValidPeriodCode(periodCode)) {
       throw new Error('Código de periodo inválido');
@@ -64,9 +59,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return created;
   }
 
-  /**
-   * Inserts a single purchase record (no transaction, no metadata update)
-   */
   private async insertOne(companyId: number, periodCode: string, invoice: CreatablePurchaseInvoice) {
     return this.db.execute(
       `INSERT INTO purchase_records (
@@ -144,7 +136,6 @@ export class PurchasesRepository implements IPurchasesRepository {
         this.formatText(invoice.noteType),
         this.formatText(invoice.voucherStatus),
         this.formatText(invoice.inconsistencyIndicator),
-        // 39 CLU fields
         this.formatText(invoice.freeUseField1),
         this.formatText(invoice.freeUseField2),
         this.formatText(invoice.freeUseField3),
@@ -189,10 +180,7 @@ export class PurchasesRepository implements IPurchasesRepository {
     );
   }
 
-  /**
-   * Refreshes period metadata using a single aggregation query.
-   * Must be called inside a transaction to avoid race conditions.
-   */
+  // Must run inside a transaction to avoid race conditions.
   private async refreshPeriodMetadata(companyId: number, periodCode: string): Promise<void> {
     const rows = await this.db.select<{ count: number; total: number | null }>(
       `SELECT COUNT(*) as count, COALESCE(SUM(total_amount), 0) as total
@@ -204,28 +192,7 @@ export class PurchasesRepository implements IPurchasesRepository {
     await this.periodRepo.update(companyId, periodCode, 'purchases', count, total ?? 0);
   }
 
-  /**
-   * Creates multiple purchase records in a single bulk operation
-   *
-   * Due to the large number of columns (81), records are inserted in chunks of 50
-   * to avoid SQLite parameter limits and optimize performance.
-   *
-   * This is an atomic operation that ONLY inserts records.
-   * It does NOT:
-   * - Delete existing records (use deleteByPeriod() or replacePeriodRecords() for that)
-   * - Update period metadata (caller is responsible)
-   *
-   * After all records are inserted, invalidates cache once.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code in YYYYMM format
-   * @param records - Array of purchase invoices to insert
-   * @throws Error if insert fails
-   *
-   * @example
-   * // Append new records without deleting existing ones
-   * await purchasesRepo.bulkCreate(1, '202401', newRecords);
-   */
+  // Inserted in chunks of 50 (81 columns) to stay under SQLite's parameter limit.
   async bulkCreate(companyId: number, periodCode: string, records: PurchaseInvoice[]): Promise<void> {
     if (records.length === 0) {
       return;
@@ -285,7 +252,6 @@ export class PurchasesRepository implements IPurchasesRepository {
           this.formatText(record.noteType),
           this.formatText(record.voucherStatus),
           this.formatText(record.inconsistencyIndicator),
-          // 39 CLU fields
           this.formatText(record.freeUseField1),
           this.formatText(record.freeUseField2),
           this.formatText(record.freeUseField3),
@@ -361,39 +327,10 @@ export class PurchasesRepository implements IPurchasesRepository {
       );
     }
 
-    // Invalidate cache once after all chunks are processed
     this.invalidateCache(companyId, periodCode);
   }
 
-  /**
-   * Saves multiple purchase records with batch insert (replaces existing data)
-   *
-   * This function performs a complete replacement of purchase records for a given period,
-   * deleting all existing records and inserting new ones in optimized chunks.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code in YYYYMM format
-   * @param records - Array of purchase invoices to save
-   */
-  /**
-   * Replaces ALL records for a period with new data (complete overwrite)
-   *
-   * This is a destructive operation that:
-   * 1. Deletes all existing records for the period (via deleteByPeriod)
-   * 2. Inserts new records (via bulkCreate - also invalidates cache)
-   * 3. Updates period metadata
-   *
-   * WARNING: This cannot be undone. Old data is permanently deleted.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code in YYYYMM format
-   * @param records - New records to save (replaces all existing)
-   * @throws Error if period code is invalid or operations fail
-   *
-   * @example
-   * // Import SUNAT CSV - replaces all January 2024 data
-   * await purchasesRepo.replacePeriodRecords(1, '202401', importedRecords);
-   */
+  // Destructive: existing period records are permanently deleted.
   async replacePeriodRecords(companyId: number, periodCode: string, records: PurchaseInvoice[]): Promise<void> {
     if (!PeriodUtils.isValidPeriodCode(periodCode)) {
       throw new Error('Código de periodo inválido');
@@ -411,17 +348,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     });
   }
 
-  /**
-   * ===== READ OPERATIONS =====
-   */
-
-  /**
-   * Gets all purchase records for a period
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @returns Array of purchase invoices
-   */
   async getAll(companyId: number, periodCode: string): Promise<PurchaseInvoice[]> {
     const records = await this.db.select<Record<string, unknown>>(
       `SELECT * FROM purchase_records
@@ -433,13 +359,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return records.map((row) => this.mapRecordToInvoice(row));
   }
 
-  /**
-   * Gets a single purchase record by ID, scoped to a company (multi-tenant safety).
-   *
-   * @param id - Record ID
-   * @param companyId - Company ID (requerido — evita leaks cross-empresa)
-   * @returns Purchase invoice or null if not found
-   */
   async getById(id: number, companyId: number): Promise<PurchaseInvoice | null> {
     const records = await this.db.select<Record<string, unknown>>(
       `SELECT * FROM purchase_records WHERE id = ? AND company_id = ?`,
@@ -453,22 +372,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return this.mapRecordToInvoice(records[0]);
   }
 
-  /**
-   * ===== UPDATE OPERATIONS =====
-   */
-
-  /**
-   * Updates a single field in a purchase record
-   *
-   * Optimized for inline editing where users change one cell at a time.
-   * Use updateFields() when multiple fields need to be updated together.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param recordId - Database ID of the record
-   * @param fieldName - TypeScript field name to update
-   * @param value - New value for the field
-   */
   async updateField(
     companyId: number,
     periodCode: string,
@@ -478,15 +381,12 @@ export class PurchasesRepository implements IPurchasesRepository {
   ): Promise<void> {
     const dbColumnName = camelToSnake(fieldName);
 
-    // Validate field is allowed
     if (!this.isAllowedField(fieldName)) {
       throw new Error(`Invalid field name: ${fieldName}. Field not allowed for updates.`);
     }
 
-    // Format value
     const formattedValue = this.formatValueByType(value, fieldName);
 
-    // Execute UPDATE
     const result = await this.db.execute(
       `UPDATE purchase_records
        SET ${dbColumnName} = ?, updated_at = CURRENT_TIMESTAMP
@@ -498,28 +398,15 @@ export class PurchasesRepository implements IPurchasesRepository {
       throw new Error('Registro no encontrado o sin permisos para actualizarlo');
     }
 
-    // Invalidate cache
     this.invalidateCache(companyId, periodCode);
   }
 
-  /**
-   * Updates multiple fields in a purchase record with a SINGLE query
-   *
-   * This is the OPTIMIZED method for updating multiple related fields at once.
-   * See SalesRepository.updateFields() for detailed documentation.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param recordId - Database ID of the record
-   * @param fields - Object with field names and their new values
-   */
   async updateFields(
     companyId: number,
     periodCode: string,
     recordId: number,
     fields: Record<string, string | number | null>
   ): Promise<void> {
-    // Validate all fields are allowed
     const fieldNames = Object.keys(fields);
     for (const field of fieldNames) {
       if (!this.isAllowedField(field)) {
@@ -527,15 +414,12 @@ export class PurchasesRepository implements IPurchasesRepository {
       }
     }
 
-    // Build SET clause dynamically
     const setClauses = fieldNames.map((f) => `${camelToSnake(f)} = ?`);
     setClauses.push('updated_at = CURRENT_TIMESTAMP');
     const setClause = setClauses.join(', ');
 
-    // Format values
     const values = fieldNames.map((field) => this.formatValueByType(fields[field], field));
 
-    // Execute single UPDATE with multiple SET clauses
     const result = await this.db.execute(
       `UPDATE purchase_records
        SET ${setClause}
@@ -547,28 +431,16 @@ export class PurchasesRepository implements IPurchasesRepository {
       throw new Error('Registro no encontrado o sin permisos para actualizarlo');
     }
 
-    // Invalidate cache
     this.invalidateCache(companyId, periodCode);
   }
 
-  /**
-   * Updates an entire purchase record
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param recordId - Database ID of the record
-   * @param invoice - Partial invoice data to update
-   * @returns Updated invoice
-   */
   async update(
     companyId: number,
     periodCode: string,
     recordId: number,
     invoice: Partial<PurchaseInvoice>
   ): Promise<PurchaseInvoice> {
-    // Build update map by intersecting provided fields with the allowed-fields whitelist.
-    // This filters out system fields (id, createdAt, updatedAt) and any unknown keys,
-    // and covers SUNAT fields, calculated fields, and the 39 freeUseFieldN columns.
+    // Intersect with the allowed-fields whitelist: drops system fields (id, createdAt, updatedAt) and unknown keys.
     const fields: Record<string, string | number | null> = {};
     for (const fieldName of PURCHASE_ALLOWED_FIELDS) {
       const value = invoice[fieldName as keyof PurchaseInvoice];
@@ -579,7 +451,6 @@ export class PurchasesRepository implements IPurchasesRepository {
 
     await this.updateFields(companyId, periodCode, recordId, fields);
 
-    // Return updated record
     const updated = await this.getById(recordId, companyId);
     if (!updated) {
       throw new Error('Failed to retrieve updated record');
@@ -588,17 +459,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return updated;
   }
 
-  /**
-   * ===== DELETE OPERATIONS =====
-   */
-
-  /**
-   * Deletes a single purchase record
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param recordId - Database ID of the record to delete
-   */
   async delete(companyId: number, periodCode: string, recordId: number): Promise<void> {
     await this.db.transaction(async () => {
       const result = await this.db.execute(
@@ -616,14 +476,50 @@ export class PurchasesRepository implements IPurchasesRepository {
     this.invalidateCache(companyId, periodCode);
   }
 
-  /**
-   * Deletes all purchase records for a period
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   */
+  async deleteMany(companyId: number, periodCode: string, recordIds: number[]): Promise<void> {
+    if (recordIds.length === 0) return;
+    const chunkSize = SQLITE_MAX_VARIABLES - 2;
+
+    await this.db.transaction(async () => {
+      for (let i = 0; i < recordIds.length; i += chunkSize) {
+        const chunk = recordIds.slice(i, i + chunkSize);
+        const idParams = chunk.map(() => '?').join(', ');
+        await this.db.execute(
+          `DELETE FROM purchase_records WHERE company_id = ? AND period = ? AND id IN (${idParams})`,
+          [companyId, periodCode, ...chunk]
+        );
+      }
+      await this.refreshPeriodMetadata(companyId, periodCode);
+    });
+
+    this.invalidateCache(companyId, periodCode);
+  }
+
+  async appendRecords(companyId: number, periodCode: string, records: PurchaseInvoice[]): Promise<void> {
+    if (records.length === 0) return;
+    await this.db.transaction(async () => {
+      await this.bulkCreate(companyId, periodCode, records);
+      await this.refreshPeriodMetadata(companyId, periodCode);
+    });
+    this.invalidateCache(companyId, periodCode);
+  }
+
+  async findPage(companyId: number, periodCode: string, query: InvoicePageQuery): Promise<PurchaseInvoice[]> {
+    const rows = await this.query.page(companyId, periodCode, query);
+    return rows.map((row) => this.mapRecordToInvoice(row));
+  }
+
+  summarize(companyId: number, periodCode: string, search: string): Promise<InvoiceSummary> {
+    return this.query.summary(companyId, periodCode, search);
+  }
+
+  findIds(companyId: number, periodCode: string, search: string): Promise<number[]> {
+    return this.query.ids(companyId, periodCode, search);
+  }
+
   async deleteByPeriod(companyId: number, periodCode: string): Promise<void> {
-    // DELETE + metadata update deben ser atómicos (ver sales.repository.deleteByPeriod).
+    // DELETE and the metadata update must be atomic: if the second fails, the deleted records would leave
+    // Period with record_count > 0 and no rows behind it.
     await this.db.transaction(async () => {
       await this.db.execute(`DELETE FROM purchase_records WHERE company_id = ? AND period = ?`, [
         companyId,
@@ -635,13 +531,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     this.invalidateCache(companyId, periodCode);
   }
 
-  /**
-   * ===== PRIVATE HELPER METHODS =====
-   */
-
-  /**
-   * Maps database row to PurchaseInvoice entity
-   */
   private mapRecordToInvoice = (row: Record<string, unknown>): PurchaseInvoice => {
     return {
       id: row.id as number,
@@ -688,7 +577,6 @@ export class PurchasesRepository implements IPurchasesRepository {
       noteType: row.note_type as string | null,
       voucherStatus: row.voucher_status as string | null,
       inconsistencyIndicator: row.inconsistency_indicator as string | null,
-      // CLU fields
       freeUseField1: row.free_use_field1 as string | null,
       freeUseField2: row.free_use_field2 as string | null,
       freeUseField3: row.free_use_field3 as string | null,
@@ -734,19 +622,11 @@ export class PurchasesRepository implements IPurchasesRepository {
     } as PurchaseInvoice;
   };
 
-  /**
-   * Validates if a field name is allowed for updates
-   * Automatically derived from PURCHASE_ALLOWED_FIELDS (SUNAT fields + calculated fields)
-   * Excludes system fields: id, createdAt, updatedAt
-   */
   private isAllowedField(fieldName: string): boolean {
     return (PURCHASE_ALLOWED_FIELDS as readonly string[]).includes(fieldName);
   }
 
-  /**
-   * Formats value based on type. Para campos numéricos, respeta `exportDecimals`
-   * del field-registry (Tipo de Cambio = 3, importes = 2).
-   */
+  // Numeric fields honor `exportDecimals` from the field registry (Tipo de Cambio = 3, amounts = 2).
   private formatValueByType(value: string | number | null | undefined, fieldName?: string): string | number | null {
     if (typeof value === 'number') {
       const mapping = fieldName ? PURCHASE_SUNAT_COLUMNS_MAPPING.find((m) => m.tsField === fieldName) : undefined;
@@ -758,24 +638,13 @@ export class PurchasesRepository implements IPurchasesRepository {
     return value;
   }
 
-  /**
-   * Formats numeric values (floats) preserving NULL
-   * Used for REAL database columns (amounts, percentages, exchange rates)
-   *
-   * @param value - Numeric value (already converted from string in transform layer)
-   * @param decimals - Number of decimal places (default: 2)
-   * @returns Formatted string with fixed decimals or null
-   */
   private formatNumeric(value: number | null | undefined, decimals: number = 2): string | null {
     if (value === null || value === undefined) {
       return null;
     }
 
-    // Value should already be a number from transform layer
-    // If it's somehow still a string, convert it as fallback
     const numValue = typeof value === 'number' ? value : Number(value);
 
-    // Return null for invalid numbers
     if (isNaN(numValue)) {
       return null;
     }
@@ -783,9 +652,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return numValue.toFixed(decimals);
   }
 
-  /**
-   * Formats text values preserving NULL
-   */
   private formatText(value: string | null | undefined): string | null {
     if (value === null || value === undefined || value === '') {
       return null;
@@ -793,9 +659,6 @@ export class PurchasesRepository implements IPurchasesRepository {
     return value;
   }
 
-  /**
-   * Invalidates cache for purchase records
-   */
   private invalidateCache(companyId: number, periodCode: string): void {
     const year = parseInt(periodCode.substring(0, 4));
     queryCache.invalidatePurchases(companyId);

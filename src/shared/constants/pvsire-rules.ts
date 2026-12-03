@@ -1,20 +1,9 @@
 /**
- * Reglas de validación extraídas directamente de PVSIRE 1.7.0 (Programa Validador SIRE de SUNAT).
- *
- * Fuente: decompilación del JAR oficial PVSire-1.7.0 (Marzo 2026).
- * Clases de origen:
- *  - pe.gob.sunat.contribuyente3.migeigv.libros.integrador.pvsire.util.Constantes
- *  - pe.gob.sunat.contribuyente3.registro.migeigv.libros.validador.parametrico.util.validaciones.ConstantesValidaciones
- *  - pe.gob.sunat.contribuyente3.registro.migeigv.libros.validador.parametrico.rvie.validador.ValidacionParametricoRVIE
- *  - pe.gob.sunat.contribuyente3.registro.migeigv.libros.validador.parametrico.rce.validador.ValidacionParametricoRCE
- *
- * Cualquier discrepancia entre estas reglas y la documentación legal (RS 112-2021/Anexos):
- * **PVSIRE manda** — es el validador operacional. La doc legal puede estar desactualizada.
+ * Validation rules extracted from PVSIRE 1.7.0 (SUNAT's SIRE validator), decompiled from the official JAR (March 2026).
+ * On any discrepancy with the legal docs (RS 112-2021 annexes), PVSIRE wins: it is the operational validator.
  */
 
-// ============================================================================
-// Códigos de libro (Tabla 6 — pos 22-27 del nombre de archivo)
-// ============================================================================
+// Table 6: book codes (pos 22-27 of the file name)
 
 export const PVSIRE_BOOK_CODES = {
   /** Registro de Ventas e Ingresos Electrónico — Comprobantes de Pago */
@@ -25,11 +14,6 @@ export const PVSIRE_BOOK_CODES = {
   RCE_ND: '080500'
 } as const;
 
-// ============================================================================
-// Tipos de Comprobante de Pago o Documento (Tabla 3)
-// ============================================================================
-
-/** Lista oficial RVIE de tipos de comprobante aceptados */
 export const PVSIRE_VOUCHER_TYPES_RVIE = new Set([
   '00',
   '01',
@@ -74,7 +58,6 @@ export const PVSIRE_VOUCHER_TYPES_RVIE = new Set([
   '89'
 ]);
 
-/** Códigos especiales */
 export const PVSIRE_VOUCHER_CODES = {
   NOTA_CREDITO: '07',
   NOTA_DEBITO: '08',
@@ -85,33 +68,23 @@ export const PVSIRE_VOUCHER_CODES = {
   NOTA_DEBITO_ESPECIAL: '88'
 } as const;
 
-/** Tipos CP electrónicos con fecha emisión que puede ser MENOR al período */
+/** Electronic CP types whose issue date may be EARLIER than the period */
 export const PVSIRE_CP_FEC_MENOR_PERIODO = new Set(['01', '08', '23', '30', '34', '42', '50', '52', '53', '54']);
 
-// ============================================================================
-// Tipos de Documento de Identidad (Tabla 1)
-// ============================================================================
-
-/** Códigos aceptados por PVSIRE */
 export const PVSIRE_DOC_IDENT_TYPES = new Set([
-  '0', // Doc trib no domiciliado sin RUC
+  '0', // Non-domiciled tax document without RUC
   '1', // DNI
-  '4', // Carnet extranjería
+  '4', // Carnet de extranjería
   '6', // RUC
-  '7', // Pasaporte
-  'A', // Cédula diplomática
-  'B', // Doc identidad país residencia no dom
+  '7', // Passport
+  'A', // Diplomatic ID
+  'B', // Identity document from the country of residence (non-domiciled)
   'C', // TIN
   'D', // IN
   'E', // TAM
   'F' // PTP
 ]);
 
-// ============================================================================
-// Monedas (Tabla 2) — ISO 4217 codes aceptados por PVSIRE
-// ============================================================================
-
-/** Lista completa de monedas aceptadas — extraída de LISTA_COD_MONEDAS */
 export const PVSIRE_CURRENCY_CODES = new Set([
   'AFN',
   'EUR',
@@ -294,48 +267,29 @@ export const PVSIRE_CURRENCY_CODES = new Set([
   'XAG'
 ]);
 
-/** Monedas más usadas en Perú */
 export const PVSIRE_COMMON_CURRENCIES = new Set(['PEN', 'USD', 'EUR']);
 
-// ============================================================================
-// Regex oficiales de PVSIRE
-// ============================================================================
-
 export const PVSIRE_REGEX = {
-  /** Período YYYYMM válido (mes 01-12) */
   PERIODO_YYYYMM: /^\d{4}(0?[1-9]|1[012])$/,
-  /** Tipo de comprobante: 2 dígitos */
   TIPO_CP: /^\d{2}$/,
-  /** Solo numérico */
   NUMERICO: /^[0-9]*$/,
-  /** Alfanumérico ASCII */
   ALFANUMERICO: /^[a-zA-Z0-9]*$/,
-  /** ID de proyecto operadores/atribución */
   ID_PROYECTO: /^[1|2]{1}-[a-zA-Z0-9]{1,48}?$/,
-  /** Fecha dd/MM/yyyy (acepta también - . /) */
+  /** Date dd/MM/yyyy (also accepts - . /) */
   FECHA_DDMMYYYY: /^(0[1-9]|[12][0-9]|3[01])[- /.](0[1-9]|1[012])[- /.](19|20)\d\d$/,
-  /** Texto SIN caracteres prohibidos | / \ */
+  /** Text WITHOUT the forbidden characters | / \ */
   TEXTO_LIBRE_SIN_PROHIBIDOS: /^[^\\/|]*$/,
-  /** Tipo Doc Identidad (sin / ni \) */
+  /** Tipo Doc Identidad (no / or \) */
   TIPO_DOC_IDENT: /^[^/\\]*$/,
-  /** Texto general hasta 200 chars sin | ni / */
+  /** General text up to 200 chars without | or / */
   TEXTO_HASTA_200: /^[^|/]{0,200}$/,
-  /** Códigos de aduana DAM/DSI válidos */
   CODIGOS_ADUANA:
     /^(000|019|028|037|046|055|064|073|082|091|109|118|127|136|145|154|163|172|181|190|217|226|235|244|253|262|271|280|370|299|884|893|901|910|929|938|947|956|965|974)$/,
-  /** Correlativo ajuste posterior anterior: A|M|C + hasta 9 alfanum */
+  /** Correlativo of the previous adjustment: A|M|C + up to 9 alphanumeric chars */
   CORR_AJUSPOST_ANT: /^[AMC][A-Z0-9]{1,9}$/
 } as const;
 
-// ============================================================================
-// Caracteres prohibidos en texto libre
-// ============================================================================
-
 export const PVSIRE_PROHIBITED_CHARS = ['|', '/', '\\'] as const;
-
-// ============================================================================
-// Códigos de oportunidad (Tabla 6 — pos 28-29 del nombre)
-// ============================================================================
 
 export const PVSIRE_OPPORTUNITY_CODES = {
   IMPORTACION_CP: '01',
@@ -345,31 +299,17 @@ export const PVSIRE_OPPORTUNITY_CODES = {
   AJUSTES_ANT_SIMPLIFICADO: '05'
 } as const;
 
-// ============================================================================
-// Indicadores fijos del nombre de archivo
-// ============================================================================
-
 export const PVSIRE_FILENAME_INDICATORS = {
-  /** Día (siempre "00" para libros mensuales) */
+  /** Day (always "00" for monthly books) */
   DD: '00',
-  /** Indicador de sistema (siempre "2": generado por MIGE IGV) */
+  /** System indicator (always "2": generated by MIGE IGV) */
   SISTEMA: '2',
-  /** Identificador fijo del archivo */
   PREFIJO: 'LE'
 } as const;
 
-// ============================================================================
-// Constantes de tasa
-// ============================================================================
-
 export const PVSIRE_TAX_RATES = {
-  /** Tasa IGV vigente (Constantes.TASA_MONTO_IGV) */
   IGV: 0.18
 } as const;
-
-// ============================================================================
-// Mensajes de error oficiales (para reportes user-friendly)
-// ============================================================================
 
 export const PVSIRE_ERROR_MESSAGES = {
   POSICION_NOMBRE: 'Error en la posición <<MSG>> del nombre del archivo .txt, favor de corregir',
@@ -380,29 +320,21 @@ export const PVSIRE_ERROR_MESSAGES = {
   TAMANO_MAX_6GB: 'El tamaño del archivo comprimido en formato .zip debe ser menor o igual a 6GB'
 } as const;
 
-// ============================================================================
-// Códigos de proceso (para CC=oportunidad)
-// ============================================================================
+// Process codes (CC = oportunidad)
 
 export const PVSIRE_PROCESS_CODES = {
-  // Compras
   IMPORTAR_CP_COMPRAS: 1,
   REEMPLAZO_PROPUESTA_COMPRAS: 2,
   REEMPLAZO_AJUSTES_POSTERIORES_COMPRAS: 8,
   REEMPLAZO_AJUSTES_POSTERIORES_NO_DOM_COMPRAS: 9,
   REEMPLAZO_AJUSTES_POSTERIORES_ANT_COMPRAS: 10,
   REEMPLAZO_AJUSTES_POSTERIORES_ANT_SIMPLIFICADO_COMPRAS: 11,
-  // Ventas
   IMPORTAR_CP_VENTAS: 1,
   REEMPLAZO_PROPUESTA_VENTAS: 2,
   GENERAR_LIBRO_RVIE: 5,
   REEMPLAZO_AJUSTES_POSTERIORES_VENTAS: 8,
   REEMPLAZO_AJUSTES_POSTERIORES_ANT_VENTAS: 10
 } as const;
-
-// ============================================================================
-// Códigos de error PVSIRE (los que retornan las funciones de validación)
-// ============================================================================
 
 export const PVSIRE_ERROR_CODES = {
   OK: 0,
@@ -428,11 +360,6 @@ export const PVSIRE_ERROR_CODES = {
   RUC_MOD11_INVALIDO: 238
 } as const;
 
-// ============================================================================
-// Patterns regex usados internamente por PVSIRE para series/números CP
-// ============================================================================
-// Source: ValidacionParametricoRVIE.java líneas 64-88
-
 export const PVSIRE_SERIE_PATTERNS: Record<string, RegExp> = {
   ALFANUMERICO20: /^[A-Z0-9]{1,20}$/,
   NUMERICO4: /^[0-9]{4}$/,
@@ -443,17 +370,17 @@ export const PVSIRE_SERIE_PATTERNS: Record<string, RegExp> = {
   NUMERICO15: /^\d{1,15}$/,
   NUMERICO20: /^\d{1,20}$/,
   NUMERICO20ALFA: /^\d{1,20}$|^[a-zA-Z0-9]{1,20}$/,
-  /** Factura: numérico4 (contingencia) o E001 o FXXX (electrónico) */
+  /** Factura: 4-digit numeric (contingency), E001 or FXXX (electronic) */
   FACT1: /^[0-9]{4}$|E001|^F[A-Z0-9]{3}$/,
-  /** Boleta: numérico4 o EB01 o BXXX */
+  /** Boleta: 4-digit numeric, EB01 or BXXX */
   FACT2: /^[0-9]{4}$|EB01|^B[A-Z0-9]{3}$/,
-  /** Liquidación de Compras: numérico4 o E001 o LXXX */
+  /** Liquidación de Compras: 4-digit numeric, E001 or LXXX */
   FACT3: /^[0-9]{4}$|E001|^L[A-Z0-9]{3}$/,
-  /** BTA / Tipo de boleto: 1-5 */
+  /** BTA / ticket type: 1-5 */
   FACT5: /^[1-5]{1}$/,
-  /** Numérico4 no todo ceros */
+  /** 4-digit numeric, not all zeros */
   FACT7: /^(?!0{4})[0-9]{4}$/,
-  /** Nota de crédito: factura o boleta o serie S */
+  /** Nota de crédito: factura or boleta series, or S series */
   FACT8: /^[0-9]{4}$|E001|EB01|^F[A-Z0-9]{3}$|^B[A-Z0-9]{3}$|^S[A-Z0-9]{3}$/,
   FACT9: /^(?!0{15})[0-9]{15}$/,
   FACT10: /^(?!F{1,20})[A-Z0-9]{1,20}$/,
@@ -467,22 +394,16 @@ export const PVSIRE_SERIE_PATTERNS: Record<string, RegExp> = {
   FACT18: /^(?!F{1,20})(?!B{1,20})(?!S{1,20})[A-Z0-9]{1,20}$/
 };
 
-// ============================================================================
-// Reglas por Tipo de Comprobante (LISTA_COMPROBANTES_SERIE / NUMCP)
-// Formato del valor:
+// Rule value formats:
 //   serie: "obligatorio;longMax;exacta;regexIncluido;regexNormal"
 //   numCp: "obligatorio;longMax;exacta;regex"
-// Source: ValidacionParametricoRVIE.asignarParametros() líneas 287-385
-// ============================================================================
 
 export interface VoucherRule {
-  /** ¿campo es obligatorio? */
   required: boolean;
-  /** Longitud máxima permitida */
   maxLength: number;
-  /** Si true: longitud debe ser exactamente maxLength; si false: hasta maxLength */
+  /** If true, length must be exactly maxLength; otherwise up to maxLength */
   exactLength: boolean;
-  /** Clave del regex (ver PVSIRE_SERIE_PATTERNS) */
+  /** Key into PVSIRE_SERIE_PATTERNS */
   regexKey: string;
 }
 
@@ -612,20 +533,13 @@ export const PVSIRE_VOUCHER_RULES: Record<string, VoucherTypeRules> = Object.fro
   ])
 );
 
-// ============================================================================
-// Reglas por Tipo de Documento de Identidad (LISTA_DOC_IDENTIDAD)
-// Formato del valor: "longMax;isNumerico;isExacta;aplicaMod11"
-// Source: ValidacionParametricoRVIE.asignarParametros() líneas 376-385
-// ============================================================================
+// Value format: "longMax;isNumerico;isExacta;aplicaMod11"
 
 export interface DocIdentityRule {
-  /** Longitud máxima del número de documento */
   maxLength: number;
-  /** Si true: el número debe ser numérico; si false: alfanumérico */
   numeric: boolean;
-  /** Si true: longitud exacta; si false: hasta maxLength */
   exactLength: boolean;
-  /** Si true: aplica validación módulo 11 (solo RUC) */
+  /** Applies modulo 11 validation (RUC only) */
   mod11: boolean;
 }
 
@@ -658,10 +572,7 @@ export const PVSIRE_DOC_IDENT_RULES: Record<string, DocIdentityRule> = Object.fr
   })
 );
 
-/**
- * Tipos de CP "incluidos" (complementan propuesta) — subset de los aceptados.
- * Source: ValidacionParametricoRVIE.LISTA_PARA_INCLUIDO línea 50
- */
+/** CP types "incluidos" (complement the propuesta); subset of the accepted ones */
 export const PVSIRE_VOUCHER_TYPES_INCLUIDOS = new Set([
   '00',
   '01',
@@ -702,139 +613,97 @@ export const PVSIRE_VOUCHER_TYPES_INCLUIDOS = new Set([
   '89'
 ]);
 
-// ============================================================================
-// Códigos de error PVSIRE adicionales (validación de importes)
-// ============================================================================
-
 export const PVSIRE_AMOUNT_ERROR_CODES = {
-  /** Valor debe ser positivo pero llegó negativo (220) */
+  /** Value must be positive but is negative (220) */
   VALOR_DEBE_SER_POSITIVO: 220,
-  /** Si valor no es cero, formato inválido (221) */
+  /** If the value is not zero, invalid format (221) */
   VALOR_NO_ES_CERO_NI_VALIDO: 221,
-  /** NC con valor pero sin fecha emisión doc modificado (230 = BI, 231 = IGV) */
+  /** NC with a value but no issue date of the modified document (230 = BI, 231 = IGV) */
   NC_SIN_FECHA_EMISION_MOD_BI: 230,
   NC_SIN_FECHA_EMISION_MOD_IGV: 231
 } as const;
 
-// ============================================================================
-// Categorías de Tipo CP para validación de importes
-// Source: ValidacionParametricoRVIE.java (líneas 783-825, 909-1525)
-// ============================================================================
-
-/**
- * Tipos CP que son Notas de Crédito/Débito "ampliadas"
- * (admiten valores negativos en importes).
- *  - 07: Nota de Crédito
- *  - 87: Nota de Crédito Especial
- */
+/** Extended credit/debit note types (accept negative amounts): 07 Nota de Crédito, 87 Nota de Crédito Especial */
 export const PVSIRE_TIPO_CP_NOTA_CREDITO = new Set(['07', '87']);
 
-/**
- * Solo Nota de Crédito básica (sin 87) — usado por validaValorOtrosTributos
- */
+/** Basic Nota de Crédito only (no 87), used by validaValorOtrosTributos */
 export const PVSIRE_TIPO_CP_NC_BASICA = new Set(['07']);
 
 /**
- * Tipos CP de servicios continuos donde el valor puede ser positivo o negativo
- * (recibo de servicio público y AFP).
- *  - 14: Recibo por servicios públicos (luz, agua, telefonía)
- *  - 36: Documentos emitidos por operaciones bancarias / AFP
+ * Continuous-service types where the value may be positive or negative: 14 (public utility receipt), 36 (bank / AFP
+ * documents)
  */
 export const PVSIRE_TIPO_CP_SERVICIO_PUB = new Set(['14', '36']);
 
-// ============================================================================
-// Códigos RCE específicos (compras)
-// Source: ValidacionParametricoRCE.java
-// ============================================================================
-
 export const PVSIRE_RCE_ERROR_CODES = {
-  /** RCE: campo vacío (variante) */
+  /** RCE: empty field (variant) */
   VACIO_RCE: 401,
-  /** RCE: longitud incorrecta */
+  /** RCE: wrong length */
   LONGITUD_RCE: 402,
-  /** RCE: regex falla */
+  /** RCE: regex fails */
   REGEX_RCE: 403,
-  /** RCE: campo debe ir vacío (CAR Orig, Detracción, Tipo Nota, Estado CDP) */
+  /** RCE: field must be empty (CAR Orig, Detracción, Tipo Nota, Estado CDP) */
   DEBE_IR_VACIO: 404,
-  /** RCE: CAR del contribuyente debe ir vacío en reemplazo */
+  /** RCE: the contribuyente's CAR must be empty on a replacement */
   CAR_DEBE_IR_VACIO: 410,
-  /** RCE: tipo CP no permitido (91, 97, 98) */
+  /** RCE: CP type not allowed (91, 97, 98) */
   TIPO_CP_PROHIBIDO_RCE: 418,
-  /** RCE: IMB sin razón válida */
+  /** RCE: IMB without a valid reason */
   IMB_VALOR_INVALIDO: 425,
-  /** RCE: código DAM no en lista oficial de aduanas */
+  /** RCE: DAM code not in the official customs list */
   COD_DAM_NO_EN_LISTA: 433,
-  /** RCE: PorcPart requerido cuando idProyecto inicia con "1" */
+  /** RCE: PorcPart required when idProyecto starts with "1" */
   PORC_PART_REQUERIDO: 439,
-  /** RCE: Cód DAM no coincide */
+  /** RCE: Cód DAM does not match */
   COD_DAM_NO_COINCIDE: 445,
-  /** RCE: Clasif Bss y Sss fuera de rango 1-5 */
+  /** RCE: Clasif Bss y Sss out of range 1-5 */
   CLASIF_NO_EN_LISTA: 446,
-  /** RCE: Clasif requerido cuando codBbSS=1 */
+  /** RCE: Clasif required when codBbSS=1 */
   CLASIF_REQUERIDO: 807
 } as const;
 
-/** Tipos CP prohibidos para RCE (compras) — Source: validaTipoComprobante RCE línea 332 */
+/** CP types forbidden for RCE (compras) */
 export const PVSIRE_RCE_TIPOS_PROHIBIDOS = new Set(['91', '97', '98']);
 
-/**
- * Tipos CP que requieren código DAM/DSI obligatoriamente
- *  - 50: DAM (Declaración Aduanera de Mercancías)
- *  - 52: DSI (Declaración Simplificada de Importación)
- */
+/** CP types that require a DAM/DSI code: 50 (DAM), 52 (DSI) */
 export const PVSIRE_RCE_TIPOS_REQUIEREN_DAM = new Set(['50', '52']);
 
-/** Valores válidos para Clasificación de Bienes y Servicios (RCE) */
 export const PVSIRE_CLASIF_BSS_VALIDOS = new Set(['1', '2', '3', '4', '5']);
 
-// ============================================================================
-// Patterns RCE para validación de importes
-// Source: ValidacionParametricoRCE.java líneas 65-68
-// ============================================================================
-
-/** PATER_NEGATIVO: acepta 0, positivo o negativo con hasta 12 enteros + 2 decimales */
+/** PATER_NEGATIVO: accepts 0, positive or negative, up to 12 integer digits + 2 decimals */
 export const PVSIRE_RCE_PATER_NEGATIVO = /^-?(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
 
-/** PATER_POSITIVO: solo 0 o positivo con hasta 12 enteros + 2 decimales */
+/** PATER_POSITIVO: 0 or positive, up to 12 integer digits + 2 decimals */
 export const PVSIRE_RCE_PATER_POSITIVO = /^(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
 
-/** PATER_MONTO: acepta posneg con hasta 12 enteros + 2 decimales (igual a NEGATIVO) */
+/** PATER_MONTO: same as PATER_NEGATIVO */
 export const PVSIRE_RCE_PATER_MONTO = /^-?(0|[1-9]\d{0,11})(\.\d{1,2})?$/;
 
-/** PATER_TIPO_CAMBIO: 1 entero + 3 decimales, no 0.000 */
+/** PATER_TIPO_CAMBIO: 1 integer digit + 3 decimals, not 0.000 */
 export const PVSIRE_RCE_PATER_TIPO_CAMBIO = /^(?!0\.000)(\d\.\d{3})$/;
 
-/**
- * Tipos CP RCE que requieren valor negativo (NC y especiales del crédito fiscal).
- *  - 07: Nota de Crédito
- *  - 87: Nota de Crédito Especial
- *  - 97: Otros
- */
+/** RCE CP types that require a negative value (NC and special credit-tax types): 07, 87, 97 */
 export const PVSIRE_RCE_TIPO_CP_NEGATIVO = new Set(['07', '87', '97']);
 
-/**
- * Tipos CP RCE de servicios continuos (recibo, AFP) — acepta posneg.
- *  - 14: Recibo por servicios públicos
- *  - 36: Documentos por operaciones bancarias / AFP
- */
+/** RCE continuous-service types (receipts, AFP), accept positive and negative: 14, 36 */
 export const PVSIRE_RCE_TIPO_CP_POSNEG = new Set(['14', '36']);
 
-/** Tipo CP "Comprobante por contribuyente del régimen MYPE" (25) */
+/** Tipo CP 25: "Comprobante por contribuyente del régimen MYPE" */
 export const PVSIRE_RCE_TIPO_CP_MYPE = '25';
 
-/** Tipos CP que son notas (07, 08, 87, 88) — usados para validación de doc modificado RCE */
+/** Note types (07, 08, 87, 88), used to validate the modified document in RCE */
 export const PVSIRE_RCE_TIPO_CP_NOTAS = new Set(['07', '08', '87', '88']);
 
-/** Códigos de error específicos del flujo RCE Mod */
+/** Error codes specific to the RCE Mod flow */
 export const PVSIRE_RCE_MOD_ERROR_CODES = {
-  /** Campo requerido por ser NC/ND pero está vacío (428) */
+  /** Required because it is NC/ND but empty (428) */
   MOD_VACIO_OBLIGATORIO: 428,
-  /** Campo presente cuando NO debería (no es NC/ND) (429) */
+  /** Present when it should NOT be (not NC/ND) (429) */
   MOD_NO_DEBE_TENER_VALOR: 429,
-  /** Fecha inválida calendario (430) */
+  /** Invalid calendar date (430) */
   MOD_FECHA_INVALIDA: 430,
-  /** Fecha posterior al período (431) */
+  /** Date after the period (431) */
   MOD_FECHA_POSTERIOR_PERIODO: 431,
-  /** Tipo CP Mod prohibido (02, 03, 12, 13) (432) */
+  /** Tipo CP Mod forbidden (02, 03, 12, 13) (432) */
   MOD_TIPO_CP_PROHIBIDO: 432
 } as const;

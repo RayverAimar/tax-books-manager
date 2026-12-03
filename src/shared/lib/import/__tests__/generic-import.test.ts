@@ -114,7 +114,7 @@ describe('createImporter', () => {
     const importer = createImporter<{ n: number | null }>(mapInt);
     const r1 = await importer.fromCSV('N\n42');
     expect(r1.data[0].n).toBe(42);
-    // No coercionar NaN → 0: oculta montos inválidos como ceros reales en SIRE.
+    // Don't coerce NaN to 0: it hides invalid amounts as real zeros in SIRE.
     const r2 = await importer.fromCSV('N\nabc');
     expect(r2.data[0].n).toBeNull();
     expect(r2.warnings.some((w) => w.includes('valor no numérico'))).toBe(true);

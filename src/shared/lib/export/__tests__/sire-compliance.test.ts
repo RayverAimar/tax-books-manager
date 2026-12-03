@@ -1,18 +1,14 @@
-/**
- * Regresión SIRE: el output de los exporters debe cumplir byte-a-byte la estructura
- * oficial del Anexo 3 (RVIE) y Anexo 11 (RCE) de las RS 112-2021 / 040-2022 SUNAT.
+/*
+ * SIRE regression: exporter output must match the official Anexo 3 (RVIE) and Anexo 11 (RCE)
+ * structure of RS 112-2021 / 040-2022 SUNAT byte for byte.
  *
- * Fuente: Excel oficial en https://cpe.sunat.gob.pe/estructura-de-archivos
- * (Last-Modified servidor SUNAT: 2026-03-30).
- *
- * Si este test falla después de tocar field-registry, no parches el test — verifica
- * primero contra el Excel oficial y, en duda, contra PVSIRE.
+ * Source: official Excel at https://cpe.sunat.gob.pe/estructura-de-archivos (SUNAT server Last-Modified: 2026-03-30).
+ * If this fails after touching field-registry, do not patch the test: check the official Excel first, then PVSIRE.
  */
 import { describe, it, expect } from 'vitest';
 import { exportSalesTXT, exportSalesCSV, exportPurchasesTXT, exportPurchasesCSV } from '../generic-export';
 import { aSalesInvoice, aPurchaseInvoice } from '@/test/helpers/factories';
 
-// Headers oficiales SIRE (50 cols RVIE, 80 cols RCE)
 const SIRE_RVIE_HEADERS = [
   'RUC',
   'ID',
@@ -88,7 +84,7 @@ const SIRE_RCE_HEADERS = [
   'PorcPart',
   'IMB',
   'CAR Orig',
-  // Pos 38-41: SUNAT autoFilled (en CSV: placeholder SIRE_AUTO_NN; en TXT: celda vacía)
+  // Pos 38-41: SUNAT autoFilled (CSV: SIRE_AUTO_NN placeholder; TXT: empty cell)
   'SIRE_AUTO_38',
   'SIRE_AUTO_39',
   'SIRE_AUTO_40',
@@ -103,7 +99,6 @@ describe('SIRE compliance (regresión contra Anexo oficial)', () => {
     it('TXT no incluye cabecera (SIRE submission format)', () => {
       const txt = exportSalesTXT([aSalesInvoice()]);
       const firstLine = txt.split('\n')[0];
-      // Primera línea es data, no headers — debe empezar con el RUC numérico
       expect(firstLine).toMatch(/^\d{11}\|/);
     });
 
@@ -142,7 +137,6 @@ describe('SIRE compliance (regresión contra Anexo oficial)', () => {
     it('TXT: pos 38-41 (SUNAT autoFilled) van vacías', () => {
       const txt = exportPurchasesTXT([aPurchaseInvoice()]);
       const cols = txt.split('\n')[0].split('|');
-      // Pos 38-41 = índices 37-40
       expect(cols[37]).toBe('');
       expect(cols[38]).toBe('');
       expect(cols[39]).toBe('');

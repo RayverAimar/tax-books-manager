@@ -1,72 +1,24 @@
 import Papa from 'papaparse';
 import type { ImportResult, ImportOptions } from './import-types';
 import type { SupportedDataType } from '@/shared/types/common.types';
+import { resolveColumns, type HeaderProfile } from './sunat-headers';
 
-/**
- * Generic import utilities for CSV/TXT
- * Eliminates duplication between sales and purchases import logic
- */
-
-/**
- * Generic field mapping interface for imports
- * Matches the FieldMapping interface from field-registry.ts
- */
 export interface ImportFieldMapping {
   sunatHeader: string;
   tsField: string;
   dataType: SupportedDataType;
 }
 
-/**
- * Extended import options with callbacks for custom processing
- */
 export interface ExtendedImportOptions extends ImportOptions {
-  /** Custom ID generator function (generates temporary negative IDs for new records) */
   generateId?: () => number;
-  /** Post-process each record after mapping (e.g., calculate vatPercentage) */
   postProcess?: <T>(record: Partial<T>) => void;
-  /**
-   * Validate and sanitize record (e.g., RUC validation, field truncation).
-   * May return an array of warning messages to surface to the user.
-   */
+  /** May return warnings to show the user. */
   validateRecord?: <T>(record: Partial<T>, rowNumber: number) => string[] | void;
-  /** Check for extra columns not in mapping */
   strictColumnCheck?: boolean;
+  /** SIRE proposal column names and the width of its headerless TXT. */
+  headerProfile?: HeaderProfile;
 }
 
-/**
- * Creates a generic CSV/TXT importer with configurable field mappings
- *
- * This factory function returns an importer object with methods for different delimited
- * formats (CSV, TXT, or custom). It eliminates code duplication by providing a reusable
- * import pipeline that can be configured for different invoice types.
- *
- * Features:
- * - Automatic column validation against expected mappings
- * - Type-safe data transformation (dates, numbers, strings)
- * - Error and warning collection for user feedback
- * - Support for multiple delimiters (comma, pipe, custom)
- * - Empty row handling (skip or warn)
- * - BOM (Byte Order Mark) handling for UTF-8 files
- * - Custom post-processing and validation callbacks
- *
- * The returned importer object provides three methods:
- * - fromCSV(): Import comma-separated values
- * - fromTXT(): Import pipe-separated values (SUNAT TXT format)
- * - fromDelimited(): Import with custom delimiter
- *
- * @param mappings - Array of field mappings (CSV header -> object field)
- * @param options - Import configuration options
- * @param options.requiredColumns - Columns that must be present (validation)
- * @param options.dateColumns - Fields to parse as dates
- * @param options.numberColumns - Fields to parse as numbers
- * @param options.skipEmptyRows - Whether to skip rows with no data (default: true)
- * @param options.strictColumnCheck - Check for extra columns not in mapping (default: false)
- * @param options.generateId - Custom ID generator function
- * @param options.postProcess - Post-process callback for each record
- * @param options.validateRecord - Validation/sanitization callback
- * @returns Importer object with fromCSV, fromTXT, and fromDelimited methods
- */
 export function createImporter<T>(mappings: readonly ImportFieldMapping[], options: ExtendedImportOptions = {}) {
   const {
     requiredColumns = [],
@@ -76,7 +28,8 @@ export function createImporter<T>(mappings: readonly ImportFieldMapping[], optio
     strictColumnCheck = false,
     generateId,
     postProcess,
-    validateRecord
+    validateRecord,
+    headerProfile
   } = options;
 
   const sharedOptions = {
@@ -87,7 +40,8 @@ export function createImporter<T>(mappings: readonly ImportFieldMapping[], optio
     strictColumnCheck,
     generateId,
     postProcess,
-    validateRecord
+    validateRecord,
+    headerProfile
   };
 
   return {
@@ -98,9 +52,6 @@ export function createImporter<T>(mappings: readonly ImportFieldMapping[], optio
   };
 }
 
-/**
- * Import from delimited format (CSV/TXT)
- */
 function importFromDelimited<T>(
   content: string,
   delimiter: string,
@@ -112,7 +63,6 @@ function importFromDelimited<T>(
     const warnings: string[] = [];
     const data: T[] = [];
 
-    // Validate file is not empty
     if (!content || content.trim().length === 0) {
       resolve({
         success: false,
@@ -123,92 +73,63 @@ function importFromDelimited<T>(
       return;
     }
 
-    // Parse the content with BOM handling
-    Papa.parse<Record<string, string>>(content, {
+    Papa.parse<string[]>(content.replace(/^\uFEFF/, ''), {
       delimiter,
-      header: true,
+      header: false,
       skipEmptyLines: options.skipEmptyRows,
-      // Remove BOM (Byte Order Mark) if present
-      transformHeader: (header) => header.replace(/^\uFEFF/, '').trim(),
       complete: (parseResult) => {
-        // Check for parsing errors
         if (parseResult.errors.length > 0) {
           parseResult.errors.forEach((error) => {
-            errors.push(`Error de parsing en línea ${error.row}: ${error.message}`);
+            errors.push(`Error de parsing en línea ${(error.row ?? 0) + 1}: ${error.message}`);
           });
         }
 
-        // Validation 1: Get CSV headers
-        const csvHeaders = parseResult.meta.fields || [];
-
-        if (csvHeaders.length === 0) {
+        const firstRow = parseResult.data[0] ?? [];
+        if (firstRow.length === 0) {
           errors.push('No se pudieron leer las columnas del archivo');
-          resolve({
-            success: false,
-            data: [],
-            errors,
-            warnings
-          });
+          resolve({ success: false, data: [], errors, warnings });
           return;
         }
 
-        // Validation 2: Verify columns
-        const missingColumns: string[] = [];
-        const extraColumns: string[] = [];
-        const expectedColumns = mappings.map((m) => m.sunatHeader);
+        const resolution = resolveColumns(firstRow, mappings, options.headerProfile);
+        const columnErrors: string[] = [];
+        if (resolution.error) columnErrors.push(resolution.error);
+        if (resolution.missing.length > 0) {
+          columnErrors.push(`Columnas faltantes (${resolution.missing.length}): ${resolution.missing.join(', ')}`);
+        }
+        if (options.strictColumnCheck && resolution.unknown.length > 0) {
+          columnErrors.push(
+            `Columnas extra no soportadas (${resolution.unknown.length}): ${resolution.unknown.join(', ')}`
+          );
+        }
+        if (columnErrors.length > 0) {
+          resolve({ success: false, data: [], errors: [...errors, ...columnErrors], warnings });
+          return;
+        }
 
-        // Check for missing columns
-        expectedColumns.forEach((expectedCol) => {
-          if (!csvHeaders.includes(expectedCol)) {
-            missingColumns.push(expectedCol);
-          }
+        const columnIndex = new Map<string, number>();
+        resolution.columns.forEach((header, i) => {
+          if (header) columnIndex.set(header, i);
         });
+        const dataRows = resolution.hasHeader ? parseResult.data.slice(1) : parseResult.data;
+        const firstDataLine = resolution.hasHeader ? 2 : 1;
 
-        // Check for extra columns (if strict mode enabled)
-        if (options.strictColumnCheck) {
-          csvHeaders.forEach((csvHeader) => {
-            if (!expectedColumns.includes(csvHeader)) {
-              extraColumns.push(csvHeader);
-            }
-          });
-        }
-
-        // Report column errors
-        if (missingColumns.length > 0 || extraColumns.length > 0) {
-          if (missingColumns.length > 0) {
-            errors.push(`Columnas faltantes (${missingColumns.length}): ${missingColumns.join(', ')}`);
-          }
-          if (extraColumns.length > 0) {
-            errors.push(`Columnas extra no soportadas (${extraColumns.length}): ${extraColumns.join(', ')}`);
-          }
-
-          resolve({
-            success: false,
-            data: [],
-            errors,
-            warnings
-          });
-          return;
-        }
-
-        // Process rows
         let skippedRows = 0;
 
-        parseResult.data.forEach((row, index) => {
+        dataRows.forEach((row, index) => {
           try {
             const record: Partial<T> = {} as Partial<T>;
             const recordMap = record as Record<string, string | number | null>;
 
-            // Map all columns
             mappings.forEach((mapping) => {
-              const csvValue = row[mapping.sunatHeader];
+              const position = columnIndex.get(mapping.sunatHeader);
+              const csvValue = position === undefined ? undefined : row[position];
               const fieldName = mapping.tsField;
 
               if (!fieldName) {
-                return; // Skip if no fieldName defined
+                return;
               }
 
-              // Empty values become null
               if (!csvValue || csvValue.trim() === '') {
                 recordMap[fieldName] = null;
                 return;
@@ -216,11 +137,13 @@ function importFromDelimited<T>(
 
               const trimmedValue = csvValue.trim();
 
-              // Transform based on data type
               switch (mapping.dataType) {
                 case 'date': {
                   const dateMatch = trimmedValue.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-                  if (dateMatch) {
+                  if (dateMatch && dateMatch[3] === '0001') {
+                    // SUNAT writes 01/01/0001 when the document has no such date.
+                    recordMap[fieldName] = null;
+                  } else if (dateMatch) {
                     const [, day, month, year] = dateMatch;
                     recordMap[fieldName] = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
                   } else {
@@ -230,14 +153,13 @@ function importFromDelimited<T>(
                 }
 
                 case 'integer': {
-                  // SUNAT usa coma como separador decimal en algunos campos. Normalizar antes de parsear.
-                  // Si el valor no es parseable como entero, dejarlo como null y reportar warning —
-                  // NUNCA forzarlo a 0, eso ocultaría montos inválidos como ceros reales en SIRE.
+                  // SUNAT uses a decimal comma in some fields. Unparseable values become null with a warning:
+                  // coercing them to 0 would pass invalid amounts to SIRE as real zeros.
                   const normalized = trimmedValue.replace(/[\s,]/g, '');
                   if (!/^-?\d+$/.test(normalized)) {
                     recordMap[fieldName] = null;
                     warnings.push(
-                      `Fila ${index + 2}: valor no numérico en "${mapping.sunatHeader}" → "${trimmedValue}"`
+                      `Fila ${index + firstDataLine}: valor no numérico en "${mapping.sunatHeader}" → "${trimmedValue}"`
                     );
                     break;
                   }
@@ -246,13 +168,12 @@ function importFromDelimited<T>(
                 }
 
                 case 'float': {
-                  // Reemplazar SOLO la coma decimal final, no separadores de miles.
-                  // Si quedan caracteres no numéricos, fallar a null con warning.
-                  const normalized = trimmedValue.replace(/,/g, '.');
+                  // Replace only the decimal comma, not thousands separators. SIRE writes negatives as "- 12.00".
+                  const normalized = trimmedValue.replace(/^-\s+/, '-').replace(/,/g, '.');
                   if (!/^-?\d+(\.\d+)?$/.test(normalized)) {
                     recordMap[fieldName] = null;
                     warnings.push(
-                      `Fila ${index + 2}: valor no numérico en "${mapping.sunatHeader}" → "${trimmedValue}"`
+                      `Fila ${index + firstDataLine}: valor no numérico en "${mapping.sunatHeader}" → "${trimmedValue}"`
                     );
                     break;
                   }
@@ -267,36 +188,31 @@ function importFromDelimited<T>(
               }
             });
 
-            // Post-process (e.g., calculate vatPercentage)
             if (options.postProcess) {
               options.postProcess(record);
             }
 
-            // Validate and sanitize (e.g., RUC validation, field truncation)
             if (options.validateRecord) {
-              const rowNumber = index + 2;
+              const rowNumber = index + firstDataLine;
               const validationWarnings = options.validateRecord(record, rowNumber);
               if (validationWarnings && validationWarnings.length > 0) {
                 warnings.push(...validationWarnings);
               }
             }
 
-            // Generate ID
             if (options.generateId) {
               recordMap.id = options.generateId();
             } else if (!recordMap.id) {
               recordMap.id = `imported-${Date.now()}-${index}`;
             }
 
-            // Add timestamps (cast to any to avoid type issues)
             (recordMap as Record<string, unknown>).createdAt = new Date();
             (recordMap as Record<string, unknown>).updatedAt = new Date();
 
             data.push(record as T);
           } catch (error) {
-            // Track and report critical mapping errors
             skippedRows++;
-            const rowNumber = index + 2;
+            const rowNumber = index + firstDataLine;
             const errorMsg = error instanceof Error ? error.message : String(error);
             warnings.push(`Fila ${rowNumber}: Error al procesar - ${errorMsg}`);
           }

@@ -1,30 +1,17 @@
-/**
- * Orquestador de validación a nivel de fila (RVIE o RCE) usando todas las
- * validaciones individuales del validador PVSIRE-parity.
- *
- * Diseño: cada validador retorna un código de error PVSIRE (201-499, 807, 814, 817).
- * Este módulo:
- *  1. Aplica TODAS las validaciones aplicables al tipo de libro (RVIE o RCE).
- *  2. Devuelve un array de issues con campo, código de error y mensaje legible.
- *
- * Si querés un campo específico (ej. solo RUC), llamá al validator individual
- * importado de pvsire-validator.ts.
- */
 import * as V from './pvsire-validator';
 import type { SalesInvoice } from '@/features/sales/types/sales.types';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
 import type { InvoiceType } from '@/shared/types/invoice.types';
+import { SALES_SUNAT_COLUMNS_MAPPING, PURCHASE_SUNAT_COLUMNS_MAPPING } from '@/shared/constants/field-registry';
 
 export interface PvsireRowIssue {
-  /** Código de error PVSIRE (0 = OK, 201+ = error específico) */
+  /** PVSIRE error code (0 = OK) */
   code: number;
-  /** Campo del comprobante donde se detectó el error */
   field: string;
-  /** Posición SIRE (1-50 RVIE / 1-80 RCE) */
+  /** SIRE position (1-50 RVIE / 1-80 RCE) */
   position?: number;
-  /** Mensaje human-readable */
   message: string;
-  /** severity: 'error' bloquea, 'warning' solo informa */
+  /** 'error' blocks, 'warning' only informs */
   severity: 'error' | 'warning';
 }
 
@@ -34,14 +21,15 @@ export interface PvsireRowValidationResult {
   warnings: PvsireRowIssue[];
 }
 
-// ============================================================================
-// Diccionario código de error → mensaje user-friendly
-// ============================================================================
+// A file rule, not a PVSIRE one: a "|" or a line break shifts every column of the TXT.
+export const TXT_SEPARATOR_ERROR = 990;
+const TXT_SEPARATORS = /[|\r\n]/;
 
 const ERROR_MESSAGES: Record<number, string> = {
   201: 'Campo obligatorio vacío',
+  [TXT_SEPARATOR_ERROR]: 'No puede tener "|" ni saltos de línea: SUNAT los usa para separar campos y filas del TXT',
   202: 'Longitud incorrecta',
-  203: 'Formato inválido (no cumple regex)',
+  203: 'El formato no es el que acepta SUNAT',
   204: 'Período debe ser YYYYMM (mes 01-12)',
   205: 'Período no coincide con el declarado',
   206: 'Fecha calendario inválida',
@@ -49,7 +37,7 @@ const ERROR_MESSAGES: Record<number, string> = {
   208: 'Fecha de emisión es posterior al período',
   209: 'Fecha vencimiento inválida',
   210: 'Fecha vencimiento fuera de rango permitido',
-  211: 'Tipo de comprobante no está en lista oficial',
+  211: 'No es un tipo de comprobante de la Tabla 10 de SUNAT',
   212: 'Longitud de serie incorrecta para este tipo',
   213: 'Serie no cumple el formato esperado',
   215: 'Longitud de número de CP incorrecta',
@@ -66,7 +54,6 @@ const ERROR_MESSAGES: Record<number, string> = {
   231: 'IGV en NC con valor pero sin fecha emisión doc modificado',
   234: 'Fecha doc modificado posterior a fecha emisión',
   238: 'RUC no pasa validación módulo 11',
-  // RCE 4xx
   401: 'Campo obligatorio vacío (RCE)',
   402: 'Longitud incorrecta (RCE)',
   403: 'Formato inválido (RCE)',
@@ -115,31 +102,25 @@ function err(field: string, code: number, position?: number): PvsireRowIssue {
   return { code, field, position, message: msg(code), severity: 'error' };
 }
 
-// ============================================================================
-// Validación de fila RVIE (50 campos)
-// ============================================================================
+function txtSeparatorIssues(
+  inv: object,
+  mappings: readonly { tsField?: string; dataType: string }[],
+  alreadyFlagged: PvsireRowIssue[]
+): PvsireRowIssue[] {
+  const flagged = new Set(alreadyFlagged.map((e) => e.field));
+  return mappings
+    .filter((m) => m.dataType === 'string' && m.tsField && !flagged.has(m.tsField))
+    .filter((m) => {
+      const value = (inv as Record<string, unknown>)[m.tsField as string];
+      return typeof value === 'string' && TXT_SEPARATORS.test(value);
+    })
+    .map((m) => err(m.tsField as string, TXT_SEPARATOR_ERROR));
+}
 
-/**
- * Valida una fila RVIE completa.
- *
- * @param inv     SalesInvoice (datos de la factura)
- * @param period  Período declarado del libro (YYYYMM)
- *
- * @example
- *   const result = validateRvieRow(invoice, '202501');
- *   if (!result.ok) {
- *     for (const e of result.errors) {
- *       console.log(`${e.field}: ${e.message}`);
- *     }
- *   }
- */
 export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowValidationResult {
   const errors: PvsireRowIssue[] = [];
   const warnings: PvsireRowIssue[] = [];
 
-  // ---------------------------------------------------------------------------
-  // Identificación (pos 1-3)
-  // ---------------------------------------------------------------------------
   const rRuc = V.validaRucDeclarante(inv.ruc, inv.ruc ?? '');
   if (rRuc !== 0) errors.push(err('ruc', rRuc, 1));
 
@@ -149,9 +130,6 @@ export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowVal
   const rPer = V.validaPeriodo(inv.period, period);
   if (rPer !== 0) errors.push(err('period', rPer, 3));
 
-  // ---------------------------------------------------------------------------
-  // Comprobante (pos 5, 7, 8, 9)
-  // ---------------------------------------------------------------------------
   const tipoCP = inv.voucherType ?? '';
   const rTipo = V.validaTipoComprobante(tipoCP, false);
   if (rTipo !== 0) errors.push(err('voucherType', rTipo, 7));
@@ -166,9 +144,6 @@ export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowVal
   const rNum = V.validaNumCP(inv.voucherNumber, inv.voucherSeries ?? '', tipoCP, false);
   if (rNum !== 0) errors.push(err('voucherNumber', rNum, 9));
 
-  // ---------------------------------------------------------------------------
-  // Cliente (pos 11-13)
-  // ---------------------------------------------------------------------------
   const rTipoDoc = V.validaTipoDocIdentidad(
     inv.customerDocType,
     tipoCP,
@@ -183,11 +158,8 @@ export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowVal
   const rNumDoc = V.validaNumDocIdentidad(inv.customerDocNumber, inv.customerDocType ?? '', tipoCP, false);
   if (rNumDoc !== 0) errors.push(err('customerDocNumber', rNumDoc, 12));
 
-  // ---------------------------------------------------------------------------
-  // Importes (pos 14-26). Para NC los validators de BI/IGV exigen que la fecha
-  // de doc modificado caiga dentro del período declarado — pasamos la lista
-  // (solo una fecha en nuestro modelo, vacía si no aplica).
-  // ---------------------------------------------------------------------------
+  // For NC, the BI/IGV validators require the modified document date to fall within the declared
+  // period; we pass a list (one date in our model, empty if not applicable).
   const modDateDDMM = toDDMMYYYY(inv.modifiedVoucherDate);
   const fechaModList = modDateDDMM ? [modDateDDMM] : [];
 
@@ -230,18 +202,12 @@ export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowVal
   const rTotal = V.validaValorTotalCP(amt(inv.totalAmount), tipoCP);
   if (rTotal !== 0) errors.push(err('totalAmount', rTotal, 26));
 
-  // ---------------------------------------------------------------------------
-  // Moneda y tipo de cambio (pos 27-28)
-  // ---------------------------------------------------------------------------
   const rMon = V.validaMoneda(inv.currency);
   if (rMon !== 0) errors.push(err('currency', rMon, 27));
 
   const rTC = V.validaTipoCambio(inv.exchangeRate != null ? String(inv.exchangeRate) : '', inv.currency ?? '', 'PEN');
   if (rTC !== 0) errors.push(err('exchangeRate', rTC, 28));
 
-  // ---------------------------------------------------------------------------
-  // Doc modificado para NC/ND (pos 29-32). Para CP que no son notas exige vacío.
-  // ---------------------------------------------------------------------------
   const modType = inv.modifiedVoucherType ?? '';
   const modSeries = inv.modifiedVoucherSeries ?? '';
   const modNumber = inv.modifiedVoucherNumber ?? '';
@@ -258,62 +224,44 @@ export function validateRvieRow(inv: SalesInvoice, period: string): PvsireRowVal
   const rNCpMod = V.validaNumCPMod(modNumber, tipoCP, modType, modSeries);
   if (rNCpMod !== 0) errors.push(err('modifiedVoucherNumber', rNCpMod, 32));
 
-  // ---------------------------------------------------------------------------
-  // ID Proyecto de atribución (pos 33)
-  // ---------------------------------------------------------------------------
   const rIdProy = V.validaIdProyecto(inv.attributionProjectId);
   if (rIdProy !== 0) errors.push(err('attributionProjectId', rIdProy, 33));
 
-  // ---------------------------------------------------------------------------
-  // CLU (libre uso). RVIE solo define un campo libre vs los 39 de RCE.
-  // ---------------------------------------------------------------------------
+  // CLU (libre uso): RVIE defines a single free field vs 39 in RCE.
   const rCLU = V.validaCLU(inv.freeUseField);
   if (rCLU !== 0) errors.push(err('freeUseField', rCLU, 40));
+
+  if ((inv.customerName?.length ?? 0) > 1500) errors.push(err('customerName', 202, 13));
+  errors.push(...txtSeparatorIssues(inv, SALES_SUNAT_COLUMNS_MAPPING, errors));
 
   return { ok: errors.length === 0, errors, warnings };
 }
 
-// ============================================================================
-// Validación de fila RCE (80 campos)
-// ============================================================================
-
-/**
- * Valida una fila RCE completa.
- *
- * @param inv     PurchaseInvoice (datos de la compra)
- * @param period  Período declarado del libro (YYYYMM)
- */
 export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowValidationResult {
   const errors: PvsireRowIssue[] = [];
   const warnings: PvsireRowIssue[] = [];
 
-  // RUC contribuyente
   const rRuc = V.validaRucDeclaranteRCE(inv.ruc, inv.ruc ?? '');
   if (rRuc !== 0) errors.push(err('ruc', rRuc, 1));
 
-  // Razón social
   const rId = V.validaIdRazonSocialRCE(inv.businessName);
   if (rId !== 0) errors.push(err('businessName', rId, 2));
 
-  // Período
   const issueDateDDMM = toDDMMYYYY(inv.issueDate);
   const rPer = V.validaPeriodoRCE(inv.period, period, issueDateDDMM, inv.voucherType ?? '');
   if (rPer !== 0) errors.push(err('period', rPer, 3));
 
-  // CAR SUNAT — debe ir vacío en reemplazo
+  // CAR SUNAT must be empty in replacement
   const rCar = V.validaCAR(inv.sunatCorrelative);
   if (rCar !== 0) errors.push(err('sunatCorrelative', rCar, 4));
 
-  // Tipo CP
   const tipoCP = inv.voucherType ?? '';
   const rTipo = V.validaTipoComprobanteRCE(tipoCP);
   if (rTipo !== 0) errors.push(err('voucherType', rTipo, 7));
 
-  // Fecha emisión
   const rFech = V.validaFechaEmisionRCE(issueDateDDMM, tipoCP, inv.voucherSeries ?? '', period, '3');
   if (rFech !== 0) errors.push(err('issueDate', rFech, 5));
 
-  // Fecha vencimiento (importes para coherencia)
   const rVto = V.validaFechaVencimientoRCE(
     toDDMMYYYY(inv.dueDate),
     tipoCP,
@@ -327,19 +275,15 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   );
   if (rVto !== 0) errors.push(err('dueDate', rVto, 6));
 
-  // Año (para DAM/DSI)
   const rAnio = V.validaAnioEmisionRCE(inv.customsYear, tipoCP, period);
   if (rAnio !== 0) errors.push(err('customsYear', rAnio, 9));
 
-  // Serie
   const rSerie = V.validaNumSerieRCE(inv.voucherSeries, tipoCP);
   if (rSerie !== 0) errors.push(err('voucherSeries', rSerie, 8));
 
-  // Nro CP
   const rNum = V.validaNumCPRCE(inv.voucherNumberStart, tipoCP, inv.voucherSeries ?? '');
   if (rNum !== 0) errors.push(err('voucherNumberStart', rNum, 10));
 
-  // Nro Final (rango)
   const rNumFin = V.validaNroFinalRCE(
     inv.voucherNumberEnd,
     tipoCP,
@@ -354,7 +298,6 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   );
   if (rNumFin !== 0) errors.push(err('voucherNumberEnd', rNumFin, 11));
 
-  // Doc identidad proveedor
   const rTipoDoc = V.validaTipoDocIdentidadRCE(inv.supplierDocType, tipoCP, inv.voucherNumberEnd ?? '');
   if (rTipoDoc !== 0) errors.push(err('supplierDocType', rTipoDoc, 12));
 
@@ -366,7 +309,6 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   );
   if (rNumDoc !== 0) errors.push(err('supplierDocNumber', rNumDoc, 13));
 
-  // Razón social proveedor
   const rRazSoc = V.validaRazonSocialClienteRCE(
     inv.supplierName,
     inv.supplierDocType ?? '',
@@ -375,7 +317,6 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   );
   if (rRazSoc !== 0) errors.push(err('supplierName', rRazSoc, 14));
 
-  // Importes
   const idProy = inv.operatorsProjectId ?? '';
   const nroFin = inv.voucherNumberEnd ?? '';
 
@@ -418,14 +359,12 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   const rTotal = V.validaValorTotalCPRCE(amt(inv.totalAmount), tipoCP, idProy);
   if (rTotal !== 0) errors.push(err('totalAmount', rTotal, 25));
 
-  // Moneda y TC
   const rMon = V.validaMonedaRCE(inv.currency);
   if (rMon !== 0) errors.push(err('currency', rMon, 26));
 
   const rTC = V.validaTipoCambioRCE(inv.exchangeRate ? String(inv.exchangeRate) : '', inv.currency ?? '', 'PEN');
   if (rTC !== 0) errors.push(err('exchangeRate', rTC, 27));
 
-  // Doc modificado (NC/ND)
   const rFEmMod = V.validaFechaEmisionModRCE(toDDMMYYYY(inv.modifiedVoucherDate), tipoCP, period);
   if (rFEmMod !== 0) errors.push(err('modifiedVoucherDate', rFEmMod, 28));
 
@@ -441,11 +380,9 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   const rNCpMod = V.validaNumCPModRCE(inv.modifiedVoucherNumber, tipoCP);
   if (rNCpMod !== 0) errors.push(err('modifiedVoucherNumber', rNCpMod, 32));
 
-  // Clasificación
   const rClasif = V.validaClasifBssSss(inv.goodsServicesClass, '0');
   if (rClasif !== 0) errors.push(err('goodsServicesClass', rClasif, 33));
 
-  // PorcPart, IMB, etc.
   const rPorc = V.validaPorcPart(
     inv.participationPercentage ? String(inv.participationPercentage) : '',
     idProy,
@@ -456,7 +393,7 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   const rImb = V.validaIMB(inv.municipalBingoTax, tipoCP);
   if (rImb !== 0) errors.push(err('municipalBingoTax', rImb, 36));
 
-  // Campos que deben ir VACÍOS en reemplazo
+  // Fields that must be empty in replacement
   const rCarOrig = V.validaCAROrig(inv.carExportImportIndicator);
   if (rCarOrig !== 0) errors.push(err('carExportImportIndicator', rCarOrig, 37));
 
@@ -472,12 +409,10 @@ export function validateRceRow(inv: PurchaseInvoice, period: string): PvsireRowV
   const rInc = V.validaInconsistencia(inv.inconsistencyIndicator);
   if (rInc !== 0) errors.push(err('inconsistencyIndicator', rInc, 41));
 
+  errors.push(...txtSeparatorIssues(inv, PURCHASE_SUNAT_COLUMNS_MAPPING, errors));
+
   return { ok: errors.length === 0, errors, warnings };
 }
-
-// ============================================================================
-// API pública: validar lote
-// ============================================================================
 
 export interface PvsireBatchResult {
   ok: boolean;
@@ -486,20 +421,6 @@ export interface PvsireBatchResult {
   totalWarnings: number;
 }
 
-/**
- * Valida una lista de comprobantes contra las reglas PVSIRE-parity.
- *
- * @example
- *   const result = validateForPvsire(invoices, 'purchases', '202501');
- *   if (!result.ok) {
- *     for (const { row, result: r } of result.rowResults) {
- *       if (!r.ok) {
- *         console.log(`Fila ${row}: ${r.errors.length} errores`);
- *         r.errors.forEach((e) => console.log(`  ${e.field}: ${e.message}`));
- *       }
- *     }
- *   }
- */
 export function validateForPvsire(
   invoices: (SalesInvoice | PurchaseInvoice)[],
   type: InvoiceType,
@@ -527,11 +448,6 @@ export function validateForPvsire(
   };
 }
 
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/** Convierte fecha ISO (yyyy-mm-dd) a dd/MM/yyyy. Si ya está en ese formato, devuelve igual. */
 function toDDMMYYYY(date: string | null | undefined): string {
   if (!date) return '';
   const iso = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -539,19 +455,10 @@ function toDDMMYYYY(date: string | null | undefined): string {
   return date;
 }
 
-/**
- * Convierte importe a string. null/undefined → "0.00" (SIRE espera "0.00", no vacío).
- *
- * @example
- *   amt(100)     // "100.00"
- *   amt(null)    // "0.00"
- *   amt(0)       // "0.00"
- *   amt('5.50')  // "5.50"
- */
+// SIRE expects "0.00" for null/undefined, not an empty value.
 function amt(v: number | string | null | undefined): string {
   if (v === null || v === undefined || v === '') return '0.00';
   if (typeof v === 'number') return v.toFixed(2);
-  // Si es string, intentar parsear y formatear
   const n = parseFloat(v);
   if (!isNaN(n)) return n.toFixed(2);
   return v;

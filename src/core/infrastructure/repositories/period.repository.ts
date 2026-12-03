@@ -1,18 +1,20 @@
 import { DatabaseService } from '../database/database.service';
-import type { Period, CreatePeriodDto, AvailablePeriod } from '@/core/domain/entities/period.entity';
+import type { Period, CreatePeriodDto, AvailablePeriod, SireCheck } from '@/core/domain/entities/period.entity';
 import { PeriodUtils } from '@/core/domain/entities/period.entity';
 import type { PeriodRepository as PeriodRepositoryContract } from '@/core/domain/repositories';
 import { getCurrentTimestamp } from '@/shared/lib/formatters/date';
 
-/**
- * Period Repository (SQLite Implementation)
- * Handles all database operations for the 'periods' table ONLY
- *
- * Implements the PeriodRepository contract defined in the domain layer.
- * This repository follows the Single Responsibility Principle:
- * it ONLY manages period metadata, NOT invoice records.
- * For invoice operations, use SalesRepository or PurchasesRepository.
- */
+function sireCheckOf(row: Record<string, unknown>): SireCheck | null {
+  if (!row.sire_checked_at) return null;
+  return {
+    checkedAt: new Date(row.sire_checked_at as string),
+    fileName: (row.sire_file_name as string) ?? '',
+    recordCount: Number(row.sire_record_count ?? 0),
+    totalAmount: Number(row.sire_total_amount ?? 0),
+    pending: Number(row.sire_pending ?? 0)
+  };
+}
+
 export class PeriodRepository implements PeriodRepositoryContract {
   private db: DatabaseService;
 
@@ -20,65 +22,46 @@ export class PeriodRepository implements PeriodRepositoryContract {
     this.db = DatabaseService.getInstance();
   }
 
-  /**
-   * Gets all available periods with their data status
-   *
-   * Combines predefined available periods (from PeriodUtils) with
-   * actual data status from the database.
-   *
-   * @param companyId - Company ID
-   * @param type - Invoice type ('sales' or 'purchases')
-   * @returns Array of available periods with data status
-   */
   async getAvailablePeriods(companyId: number, type: 'sales' | 'purchases'): Promise<AvailablePeriod[]> {
     const availablePeriods = PeriodUtils.getAvailablePeriods();
 
-    // Get periods with data from database
     const periodsWithData = await this.db.select<{
       code: string;
       record_count: number;
       last_modified: string;
       declared: number;
+      sire_checked_at: string | null;
     }>(
-      `SELECT code, record_count, last_modified, declared
+      `SELECT code, record_count, last_modified, declared,
+              sire_checked_at, sire_file_name, sire_record_count, sire_total_amount, sire_pending
        FROM periods
        WHERE company_id = ? AND type = ? AND has_data = 1`,
       [companyId, type]
     );
 
-    // Create a map for quick lookup
     const dataMap = new Map(
       periodsWithData.map((p) => [
         p.code,
         {
           recordCount: p.record_count,
           lastModified: p.last_modified ? new Date(p.last_modified) : undefined,
-          declared: Boolean(p.declared)
+          declared: Boolean(p.declared),
+          sireCheck: sireCheckOf(p as unknown as Record<string, unknown>)
         }
       ])
     );
 
-    // Merge with available periods
     return availablePeriods.map((period) => ({
       ...period,
       hasData: dataMap.has(period.code),
       declared: dataMap.get(period.code)?.declared,
+      sireCheck: dataMap.get(period.code)?.sireCheck,
       recordCount: dataMap.get(period.code)?.recordCount,
       lastModified: dataMap.get(period.code)?.lastModified
     }));
   }
 
-  /**
-   * Gets or creates a period
-   *
-   * If the period already exists in the database, returns it.
-   * Otherwise, creates a new period record.
-   *
-   * @param dto - Period creation data
-   * @returns Period entity
-   */
   async getOrCreatePeriod(dto: CreatePeriodDto): Promise<Period> {
-    // Check if period exists
     const existing = await this.db.select<Period>(
       `SELECT * FROM periods
        WHERE company_id = ? AND code = ? AND type = ?`,
@@ -89,7 +72,6 @@ export class PeriodRepository implements PeriodRepositoryContract {
       return this.mapToEntity(existing[0] as unknown as Record<string, unknown>);
     }
 
-    // Create new period
     const result = await this.db.execute(
       `INSERT INTO periods (company_id, code, type)
        VALUES (?, ?, ?)`,
@@ -99,13 +81,6 @@ export class PeriodRepository implements PeriodRepositoryContract {
     return await this.getById(result.lastInsertId as number);
   }
 
-  /**
-   * Finds a period by ID
-   *
-   * @param id - Period ID
-   * @returns Period entity
-   * @throws Error if period not found
-   */
   async getById(id: number): Promise<Period> {
     const results = await this.db.select<Period>(`SELECT * FROM periods WHERE id = ?`, [id]);
 
@@ -116,19 +91,6 @@ export class PeriodRepository implements PeriodRepositoryContract {
     return this.mapToEntity(results[0] as unknown as Record<string, unknown>);
   }
 
-  /**
-   * Updates period metadata after invoice operations
-   *
-   * This method is called by SalesRepository and PurchasesRepository
-   * after saving/updating/deleting invoice records to keep the
-   * periods table synchronized.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param type - Invoice type ('sales' or 'purchases')
-   * @param recordCount - Number of records in the period
-   * @param totalAmount - Total amount of all records
-   */
   async update(
     companyId: number,
     periodCode: string,
@@ -151,17 +113,6 @@ export class PeriodRepository implements PeriodRepositoryContract {
     );
   }
 
-  /**
-   * Sets the declared status of a period
-   *
-   * This marks whether a period has been officially declared to SUNAT.
-   * When a period is marked as declared, write operations should prompt a warning.
-   *
-   * @param companyId - Company ID
-   * @param periodCode - Period code (YYYYMM)
-   * @param type - Invoice type ('sales' or 'purchases')
-   * @param declared - Whether the period is declared
-   */
   async setDeclared(
     companyId: number,
     periodCode: string,
@@ -169,20 +120,45 @@ export class PeriodRepository implements PeriodRepositoryContract {
     declared: boolean
   ): Promise<void> {
     const now = getCurrentTimestamp();
+    // Undeclaring drops the SIRE check too: it described a declaration that no longer stands.
     await this.db.execute(
       `UPDATE periods
-       SET declared = ?, updated_at = ?
+       SET declared = ?, declared_at = ?, updated_at = ?,
+           sire_checked_at = CASE WHEN ? THEN sire_checked_at END,
+           sire_file_name = CASE WHEN ? THEN sire_file_name END,
+           sire_record_count = CASE WHEN ? THEN sire_record_count END,
+           sire_total_amount = CASE WHEN ? THEN sire_total_amount END,
+           sire_pending = CASE WHEN ? THEN sire_pending END
        WHERE company_id = ? AND code = ? AND type = ?`,
-      [declared ? 1 : 0, now, companyId, periodCode, type]
+      [
+        declared ? 1 : 0,
+        declared ? now : null,
+        now,
+        ...Array<number>(5).fill(declared ? 1 : 0),
+        companyId,
+        periodCode,
+        type
+      ]
     );
   }
 
-  /**
-   * Maps database row to Period entity
-   *
-   * @param row - Database row
-   * @returns Period entity
-   */
+  async saveSireCheck(
+    companyId: number,
+    periodCode: string,
+    type: 'sales' | 'purchases',
+    check: Omit<SireCheck, 'checkedAt'>
+  ): Promise<SireCheck> {
+    const now = getCurrentTimestamp();
+    await this.db.execute(
+      `UPDATE periods
+       SET sire_checked_at = ?, sire_file_name = ?, sire_record_count = ?, sire_total_amount = ?, sire_pending = ?,
+           updated_at = ?
+       WHERE company_id = ? AND code = ? AND type = ?`,
+      [now, check.fileName, check.recordCount, check.totalAmount, check.pending, now, companyId, periodCode, type]
+    );
+    return { ...check, checkedAt: new Date(now) };
+  }
+
   private mapToEntity(row: Record<string, unknown>): Period {
     return {
       id: row.id as number,
@@ -194,6 +170,8 @@ export class PeriodRepository implements PeriodRepositoryContract {
       totalAmount: parseFloat((row.total_amount as string) || '0'),
       lastModified: row.last_modified ? new Date(row.last_modified as string) : null,
       declared: Boolean(row.declared),
+      declaredAt: row.declared_at ? new Date(row.declared_at as string) : null,
+      sireCheck: sireCheckOf(row),
       createdAt: new Date(row.created_at as string),
       updatedAt: new Date(row.updated_at as string)
     };
