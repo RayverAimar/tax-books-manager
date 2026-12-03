@@ -1,50 +1,49 @@
 import React, { memo } from 'react';
-import { FileDown } from 'lucide-react';
+import { FileText, Loader2 } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/utils';
 import { downloadSunatPeriodReport, type PeriodSummaryData } from '@/shared/lib/export/pdf-export';
-import { showSuccess, showInfo, showError, createShowInFolderAction } from '@/shared/lib/utils/toast';
+import { showInfo, showError, showExportSuccess, exportedRecordsDescription } from '@/shared/lib/utils/toast';
 import { calculateSalesVatBreakdown, calculatePurchasesVatBreakdown } from '@/shared/lib/utils/invoice-calculations';
 import { nextPaint } from '@/shared/lib/utils/next-paint';
+import { formatShortcut } from '@/shared/components/shell/format';
+import { useShortcut } from '../templates/use-shortcut';
 import type { SalesInvoice } from '@/features/sales/types/sales.types';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
 
+type BookInvoices = SalesInvoice[] | PurchaseInvoice[];
+
 interface ExportPDFButtonProps {
-  onCalculateData: () => PeriodSummaryData | undefined; // ✅ NUEVO: Función de cálculo lazy
-  invoices: SalesInvoice[] | PurchaseInvoice[];
+  /** Reads the full period only when the report is requested. */
+  loadInvoices: () => Promise<BookInvoices>;
+  onCalculateData: (invoices: BookInvoices) => PeriodSummaryData | undefined;
   variant?: 'default' | 'outline' | 'ghost';
   size?: 'default' | 'sm' | 'lg' | 'icon';
   className?: string;
   disabled?: boolean;
+  compact?: boolean;
 }
 
-/**
- * Button component for exporting period summary reports to PDF
- * Generates a SUNAT-formatted PDF report with lazy data calculation
- *
- * @example
- * <ExportPDFButton
- *   onCalculateData={calculatePDFReportData}
- *   invoices={invoices}
- * />
- */
 export const ExportPDFButton = memo(function ExportPDFButton({
+  loadInvoices,
   onCalculateData,
-  invoices,
   variant = 'outline',
   size = 'default',
   className,
-  disabled = false
+  disabled = false,
+  compact = false
 }: ExportPDFButtonProps) {
   const [isExporting, setIsExporting] = React.useState(false);
 
   const handleExportPDF = async () => {
+    if (isExporting) return;
     setIsExporting(true);
     // Let the "Descargando..." button repaint before the (synchronous) jsPDF work begins.
     await nextPaint();
 
     try {
-      // ✅ Calcular data solo cuando se hace click
-      const data = onCalculateData();
+      const invoices = await loadInvoices();
+      const data = onCalculateData(invoices);
 
       if (!data) {
         showError('Error', {
@@ -53,13 +52,11 @@ export const ExportPDFButton = memo(function ExportPDFButton({
         return;
       }
 
-      // Calculate IGV breakdown from invoices
       const vatBreakdown =
         data.registryType === 'RVIE'
           ? calculateSalesVatBreakdown(invoices as SalesInvoice[])
           : calculatePurchasesVatBreakdown(invoices as PurchaseInvoice[]);
 
-      // Add IGV breakdown to data
       const dataWithBreakdown: PeriodSummaryData = {
         ...data,
         totals: {
@@ -71,15 +68,12 @@ export const ExportPDFButton = memo(function ExportPDFButton({
       const filePath = await downloadSunatPeriodReport(dataWithBreakdown);
 
       if (filePath) {
-        // Determine registry type from data
-        const registryType = data.registryType === 'RVIE' ? 'ventas' : 'compras';
-
-        showSuccess('Descarga completa', {
-          description: `El reporte de ${registryType} ha sido descargado exitosamente`,
-          action: createShowInFolderAction(filePath)
-        });
+        showExportSuccess(
+          'Reporte PDF descargado',
+          filePath,
+          exportedRecordsDescription(filePath, invoices.length, data.registryType === 'RVIE' ? 'sales' : 'purchases')
+        );
       } else {
-        // User cancelled the dialog
         showInfo('Exportación cancelada');
       }
     } catch (error) {
@@ -92,16 +86,20 @@ export const ExportPDFButton = memo(function ExportPDFButton({
     }
   };
 
+  useShortcut('KeyP', () => void handleExportPDF(), { enabled: !disabled });
+
   return (
     <Button
       variant={variant}
-      size={size}
+      title={`Descargar reporte del periodo en PDF (${formatShortcut('P')})`}
+      aria-label="PDF"
+      size={compact ? 'icon' : size}
       onClick={handleExportPDF}
       disabled={disabled || isExporting}
-      className={className}
+      className={cn('shrink-0', className)}
     >
-      <FileDown className="mr-2 h-4 w-4" />
-      {isExporting ? 'Descargando...' : 'Descargar Reporte'}
+      {isExporting && compact ? <Loader2 className="animate-spin" /> : <FileText />}
+      {!compact && (isExporting ? 'Descargando...' : 'PDF')}
     </Button>
   );
 });

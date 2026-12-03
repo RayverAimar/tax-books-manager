@@ -15,7 +15,7 @@ describe('ImportConfirmationDialog', () => {
       />
     );
     expect(screen.getByText(/Registros existentes:/)).toBeInTheDocument();
-    expect(screen.getByText('Reemplazar Todo (5 Registros)')).toBeInTheDocument();
+    expect(screen.getByText('Reemplazar todo')).toBeInTheDocument();
   });
 
   it('botones disparan acciones correctas', () => {
@@ -33,9 +33,9 @@ describe('ImportConfirmationDialog', () => {
     );
     fireEvent.click(screen.getByText('Cancelar'));
     expect(onConfirm).toHaveBeenCalledWith('cancel');
-    fireEvent.click(screen.getByText('Agregar 3 Registros'));
+    fireEvent.click(screen.getByText('Agregar a los existentes'));
     expect(onConfirm).toHaveBeenCalledWith('append');
-    fireEvent.click(screen.getByText('Reemplazar Todo (3 Registros)'));
+    fireEvent.click(screen.getByText('Reemplazar todo'));
     expect(onConfirm).toHaveBeenCalledWith('replace');
   });
 

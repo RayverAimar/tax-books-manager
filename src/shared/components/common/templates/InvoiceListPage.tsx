@@ -1,26 +1,67 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DataTable } from '@/shared/components/common/data-table/DataTable';
+import {
+  AlertCircle,
+  Building,
+  Calendar,
+  ClipboardList,
+  Copy,
+  FileText,
+  Loader2,
+  PanelRight,
+  Pencil,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload
+} from 'lucide-react';
+import type { ColumnDef, RowSelectionState, VisibilityState } from '@tanstack/react-table';
+import { DataTable, type RowMenuContext } from '@/shared/components/common/data-table/DataTable';
+import { DataTableToolbar, type ColumnsMode } from '@/shared/components/common/data-table/DataTableToolbar';
+import { TableSearchField } from '@/shared/components/common/data-table/TableSearchField';
+import {
+  ESSENTIAL_FIELDS,
+  INVOICE_FIELDS,
+  SUMMARY_FIELDS,
+  fieldOf,
+  toInputValue,
+  voucherNameOf
+} from '@/shared/components/common/data-table/invoice-fields';
+import {
+  createViewportStore,
+  useViewportRange,
+  type ViewportStore
+} from '@/shared/components/common/data-table/viewport-store';
+import { RecordInspector, voucherIdOf, type InspectorRecord } from '../inspector/RecordInspector';
 import { ImportConfirmationDialog } from './ImportConfirmationDialog';
 import { ConfirmDiscardDialog } from '../dialogs/ConfirmDiscardDialog';
 import { DeclaredPeriodWarningDialog } from '../dialogs/DeclaredPeriodWarningDialog';
+import { useForeignRucConfirm } from '../dialogs/ForeignRucAlert';
+import { foreignRucs } from '@/shared/lib/import/foreign-ruc';
+import { splitByExisting, type LedgerInvoice } from '@/shared/lib/sire/reconcile';
 import { SireExportOptionsDialog, type SireExportOptionsResult } from '../dialogs/SireExportOptionsDialog';
-import type { FooterTotalConfig } from '@/shared/components/common/data-table/DataTableFooter';
-
-// ✅ NUEVO: Componentes con composición
-import { InvoiceListHeader } from './InvoiceListHeader';
-import { DeclaredToggle } from '../DeclaredToggle';
+import { DeclaredStrip, DeclaredToggle } from '../DeclaredToggle';
 import { AddInvoiceButton } from '../AddInvoiceButton';
 import { ImportButton } from '../import-export/ImportButton';
 import { ExportButton } from '../import-export/ExportButton';
 import { ExportPDFButton } from '../import-export/ExportPDFButton';
-
-import type { PeriodSummaryData } from '@/shared/lib/export/pdf-export';
 import { EmptyStateView } from './EmptyStateView';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { useShortcut } from './use-shortcut';
+import { useElementWidth } from './use-element-width';
+import { Button } from '@/shared/components/ui/button';
+import { cn } from '@/shared/lib/utils';
+import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut } from '@/shared/components/ui/dropdown-menu';
+import { SlidePanel } from '@/shared/components/shell/SlidePanel';
+import { Toolbar, ToolbarSpacer, StatusBar, StatusValue } from '@/shared/components/shell/Toolbar';
+import { PeriodStepper } from '@/shared/components/shell/PeriodStepper';
+import { useShell } from '@/shared/components/shell/ShellContext';
+import { formatCount, formatSoles, formatShortcut, isMac } from '@/shared/components/shell/format';
+import { PeriodUtils } from '@/core/domain/entities/period.entity';
+import type { PeriodSummaryData } from '@/shared/lib/export/pdf-export';
 import { useCompany } from '@/core/presentation/contexts/company.context';
 import { usePeriod } from '@/core/presentation/contexts/period.context';
-import { useInvoiceData } from '@/shared/hooks/useInvoiceData';
+import { usePagedInvoices } from '@/shared/hooks/usePagedInvoices';
 import { useImport } from '@/shared/hooks/useImport';
 import { useExport } from '@/shared/hooks/useExport';
 import {
@@ -30,186 +71,104 @@ import {
   showInfo,
   showExportSuccess,
   showExportCancelled,
-  showExportError
+  showExportError,
+  exportedRecordsDescription
 } from '@/shared/lib/utils/toast';
 import { useSalesColumns } from '@/features/sales/components/SalesColumns';
 import { usePurchasesColumns } from '@/features/purchases/components/PurchasesColumns';
 import { calculateSalesRelatedFields, calculatePurchaseRelatedFields } from '@/shared/lib/utils/invoice-calculations';
-import { validateRvieRow, validateRceRow } from '@/shared/lib/export/pvsire-row-validator';
+import { checkCellEdit, cellIssuesOf } from '@/shared/lib/validators/cell-edit.validator';
 import { RepositoryFactory } from '@/core/infrastructure/repositories/repository.factory';
 import { emitDataImported } from '@/shared/lib/events/data-events';
-import type { ColumnDef } from '@tanstack/react-table';
 import type { SalesInvoice } from '@/features/sales/types/sales.types';
 import type { PurchaseInvoice } from '@/features/purchases/types/purchases.types';
-import type { InvoiceType, InvoiceMap, CreateInvoiceData } from '@/shared/types/invoice.types';
+import type { InvoiceType, InvoiceMap, CreateInvoiceData, ExportFormat } from '@/shared/types/invoice.types';
 
-/**
- * Configuration interface for InvoiceListPage component
- *
- * @template T - The invoice type ('sales' | 'purchases')
- * @template FormData - Optional custom form data type (defaults to InvoiceMap<T>)
- *
- * @remarks
- * This interface defines all required and optional props for the invoice list page.
- * It supports generic invoice types and custom form data structures.
- */
+// Keeps the cell editor open with the typed value; the toast already explained the rejection.
+class CellEditRejectedError extends Error {}
+
+const NO_PERIOD_HINT =
+  'Usa el selector de periodo en la parte superior, o elige un mes en la barra lateral, ' +
+  'para ver y gestionar tus registros.';
+const emptyHint = (type: InvoiceType, periodLabel: string) =>
+  `${periodLabel} no tiene comprobantes de ${type === 'sales' ? 'venta' : 'compra'}. ` +
+  'Importa el archivo de SIRE o agrega el primero.';
+
+const EXPORT_TITLES: Record<ExportFormat, string> = {
+  zip: 'ZIP para SUNAT exportado',
+  txt: 'TXT de SIRE exportado',
+  xlsx: 'Excel exportado',
+  csv: 'CSV exportado'
+};
+
+const COMPACT_TOOLBAR_WIDTH = 1500;
+const ICON_ADD_WIDTH = 1100;
+const NARROW_WIDTH = 900;
+const INSPECTOR_MIN_WINDOW = 1300;
+
+const FEMININE_VOUCHER = /^(Factura|Boleta|Nota|Liquidación|Carta|Guía|Póliza|Declaración|Constancia|Cuenta|Hoja)/;
+
+function addedTitleOf(type: InvoiceType, record: Record<string, unknown>) {
+  const name = voucherNameOf(record.voucherType);
+  const label = name === 'Otros' ? 'Comprobante' : name;
+  return `${label} ${voucherIdOf(type, record)} ${FEMININE_VOUCHER.test(label) ? 'agregada' : 'agregado'}`;
+}
+
+async function copyToClipboard(text: string, title: string, description?: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showSuccess(title, { description });
+  } catch {
+    showError('No se pudo copiar', { description: 'El portapapeles no está disponible.' });
+  }
+}
+
 interface InvoiceListPageConfig<T extends InvoiceType, FormData = InvoiceMap<T>> {
-  /** Invoice type: 'sales' or 'purchases' */
   type: T;
-
-  /** Page title displayed in header (e.g., "Registro de Ventas") */
   title: string;
-
-  /** Singular label for invoices (e.g., "registro") */
-  singularLabel: string;
-
-  /** Plural label for invoices (e.g., "registros") */
-  pluralLabel: string;
-
-  /** Label for add button (e.g., "Agregar Compra") */
   addButtonLabel: string;
-
-  /** Title for invoice form dialog (e.g., "Nuevo Comprobante de Compra") */
   dialogTitle: string;
-
-  /** Description shown in invoice form dialog */
   dialogDescription: string;
-
-  /** Success messages for various operations */
-  successMessage: {
-    added: string;
-    addedDescription: string;
-  };
-
-  /** TanStack Table column definitions for this invoice type (optional - generated automatically if not provided) */
   columns?: ColumnDef<InvoiceMap<T>>[];
-
-  /**
-   * Form component for adding new invoices
-   * Must accept onSubmit callback and optional defaultValues
-   */
   FormComponent: React.ComponentType<{
     onSubmit: (data: FormData) => void;
+    onCancel?: () => void;
     defaultValues?: Partial<FormData>;
   }>;
-
-  /**
-   * Optional transformer to convert form data to CreateInvoiceData<T>
-   * Use this when FormData differs from the invoice structure
-   *
-   * @param data - Form data from FormComponent
-   * @returns Invoice data ready to be added (without id, createdAt, updatedAt)
-   *
-   * @example
-   * ```typescript
-   * transformFormData: (data) => ({
-   *   ...data,
-   *   // Add default null values for SUNAT fields
-   *   ruc: null,
-   *   businessName: null,
-   *   // ... other fields
-   * })
-   * ```
-   */
   transformFormData?: (data: FormData) => CreateInvoiceData<T>;
 }
 
-/**
- * Invoice list page with staging, change tracking, and data management
- *
- * @template T - Invoice type ('sales' | 'purchases')
- * @template FormData - Optional custom form data type (defaults to InvoiceMap<T>)
- *
- * @description
- * A comprehensive page component for managing invoice records with the following features:
- *
- * **Core Features:**
- * - Display invoices in a sortable, filterable data table
- * - Add new invoices via a modal form
- * - Import invoices from CSV/TXT files with confirmation dialog
- * - Export invoices to CSV/TXT/Excel formats
- * - Delete multiple invoices at once
- *
- * **Change Tracking (Staging):**
- * - All changes are staged in memory before saving
- * - Visual indicator shows number of unsaved changes
- * - Save/Discard actions for pending changes
- * - Change summary (added/modified/deleted counts)
- * - Persists changes to database on save
- *
- * **Data Management:**
- * - Loads data from period repository
- * - Automatically syncs with selected company and period
- * - Handles empty states (no company, no period, no data)
- * - Real-time updates in UI with optimistic updates
- *
- * **Navigation & Safety:**
- * - Prevents navigation with unsaved changes
- * - Confirmation dialog for discarding changes
- * - Blocks window close if changes are pending
- *
- * @param {InvoiceListPageConfig<T, FormData>} config - Component configuration
- *
- * @example
- * ```typescript
- * // Basic usage for sales
- * <InvoiceListPage
- *   type="sales"
- *   title="Registro de Ventas"
- *   singularLabel="registro"
- *   pluralLabel="registros"
- *   addButtonLabel="Agregar Venta"
- *   dialogTitle="Nueva Venta"
- *   dialogDescription="Complete los datos de la venta."
- *   successMessage={{
- *     added: 'Venta agregada',
- *     addedDescription: 'La venta se agregó correctamente.'
- *   }}
- *   columns={salesColumns}
- *   FormComponent={SalesInvoiceForm}
- * />
- * ```
- *
- * @example
- * ```typescript
- * // Advanced usage with custom form data transformation
- * <InvoiceListPage
- *   type="purchases"
- *   title="Registro de Compras"
- *   // ... other props
- *   FormComponent={PurchaseInvoiceForm}
- *   transformFormData={(formData) => ({
- *     ...formData,
- *     ruc: null,
- *     businessName: null,
- *     // Add all required SUNAT fields
- *   })}
- * />
- * ```
- *
- * @see {@link https://tanstack.com/table/latest TanStack Table} for column definitions
- * @see useInvoiceData for invoice CRUD operations with optimistic updates
- * @see useImport for CSV/TXT import functionality
- * @see useExport for export functionality
- */
+interface ActiveRow {
+  row: InspectorRecord;
+  index: number;
+  queryKey: string;
+}
+
+function VisibleRange({ store, count }: { store: ViewportStore; count: number }) {
+  const { first, last } = useViewportRange(store);
+  if (count === 0 || last < first) return null;
+  return (
+    <span>
+      Filas {formatCount(first + 1)}–{formatCount(last + 1)} de {formatCount(count)}
+    </span>
+  );
+}
+
 export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>({
   type,
   title,
-  singularLabel: _singularLabel,
-  pluralLabel: _pluralLabel,
   addButtonLabel,
   dialogTitle,
   dialogDescription,
-  successMessage,
   columns: providedColumns,
   FormComponent,
   transformFormData
 }: InvoiceListPageConfig<T, FormData>) {
   const navigate = useNavigate();
   const { company } = useCompany();
-  const { selectedPeriod, period, toggleDeclared } = usePeriod(); // ✅ Leer del contexto
-  const [selectedRows, setSelectedRows] = useState<InvoiceMap<T>[]>([]);
-  const [isLoadingData, setIsLoadingData] = useState(false);
+  const { selectedPeriod, period, toggleDeclared } = usePeriod();
+  const { periods, reloadPeriods, goToPeriod } = useShell();
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [isDiscardDialogOpen, setIsDiscardDialogOpen] = useState(false);
   const [declaredWarning, setDeclaredWarning] = useState<{
     isOpen: boolean;
@@ -221,6 +180,7 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
     onConfirm: null
   });
   const [sireOptionsOpen, setSireOptionsOpen] = useState(false);
+  const [sireFormat, setSireFormat] = useState<'zip' | 'txt'>('zip');
   const [importConfirmation, setImportConfirmation] = useState<{
     isOpen: boolean;
     existingCount: number;
@@ -232,102 +192,94 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
     newData: null,
     format: null
   });
+  const [columnsMode, setColumnsMode] = useState<ColumnsMode>('all');
+  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth >= INSPECTOR_MIN_WINDOW);
+  const [active, setActive] = useState<ActiveRow | null>(null);
+  const [pendingReveal, setPendingReveal] = useState<{ record: InspectorRecord; index: number } | null>(null);
+  const [revealRow, setRevealRow] = useState<{ id: number; index: number } | null>(null);
+  const [revealKeyColumns, setRevealKeyColumns] = useState(0);
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const [widthRef, mainWidth] = useElementWidth<HTMLDivElement>();
+  const [selectedCache, setSelectedCache] = useState<ReadonlyMap<number, InspectorRecord>>(new Map());
+  const [viewport] = useState(createViewportStore);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  // Repository instances (singleton from factory)
   const salesRepo = useMemo(() => RepositoryFactory.getSalesRepository(), []);
   const purchasesRepo = useMemo(() => RepositoryFactory.getPurchasesRepository(), []);
 
-  // Custom hooks
-  const { invoices, initializeData, deleteMultipleInvoices, updateInvoice, setInvoices } = useInvoiceData(type);
+  const paged = usePagedInvoices(type, company?.id ?? null, selectedPeriod);
+  const { reload, patchRow, findLoaded, loadAll, findAllIds, setSearch, setSorting } = paged;
+  const isLoadingData = paged.isLoading;
+  const selectedIds = useMemo(() => Object.keys(rowSelection).map(Number), [rowSelection]);
+  const isDeclared = Boolean(type === 'sales' ? period?.salesDeclared : period?.purchasesDeclared);
+  const periodLabel = selectedPeriod ? PeriodUtils.formatPeriodLabel(selectedPeriod) : '';
+  const ownerName = company?.businessName;
+  const cellIssues = useMemo(() => {
+    const issues = new Map<number, Map<string, string>>();
+    if (!selectedPeriod) return issues;
+    for (const row of paged.rows) {
+      const rowIssues = cellIssuesOf(type, row as SalesInvoice | PurchaseInvoice, selectedPeriod, ownerName);
+      if (rowIssues.size > 0) issues.set(row.id, rowIssues);
+    }
+    return issues;
+  }, [paged.rows, type, selectedPeriod, ownerName]);
   const { handleImport, isImporting } = useImport(type);
+  const { confirmForeignRuc, alert: foreignRucAlert } = useForeignRucConfirm();
   const { handleExport, isExporting } = useExport(type, selectedPeriod || undefined);
 
-  // Refs for large data to prevent callback re-creation (Coding Standards 2.1)
-  const invoicesRef = useRef(invoices);
   const companyRef = useRef(company);
   const selectedPeriodRef = useRef(selectedPeriod);
   const periodRef = useRef(period);
-  const initializeDataRef = useRef(initializeData);
-
-  // Sync refs with state
-  useEffect(() => {
-    invoicesRef.current = invoices;
-  }, [invoices]);
+  const queryKeyRef = useRef(paged.queryKey);
 
   useEffect(() => {
     companyRef.current = company;
-  }, [company]);
-
-  useEffect(() => {
     selectedPeriodRef.current = selectedPeriod;
-  }, [selectedPeriod]);
-
-  useEffect(() => {
     periodRef.current = period;
-  }, [period]);
+    queryKeyRef.current = paged.queryKey;
+  }, [company, selectedPeriod, period, paged.queryKey]);
 
   useEffect(() => {
-    initializeDataRef.current = initializeData;
-  }, [initializeData]);
+    setRowSelection({});
+    setActive(null);
+  }, [company?.id, selectedPeriod]);
 
-  // Stores the resolve function of the active declared-warning Promise so the cancel path can resolve it
+  useEffect(() => {
+    setActive((current) => {
+      if (!current) return current;
+      const fresh = paged.rows.find((row) => row.id === current.row.id) as InspectorRecord | undefined;
+      return fresh && fresh !== current.row ? { ...current, row: fresh } : current;
+    });
+  }, [paged.rows]);
+
+  // Remembers selected rows as they pass through the loaded window, to total them later.
+  useEffect(() => {
+    setSelectedCache((previous) => {
+      const loaded = new Map(paged.rows.map((row) => [row.id, row as unknown as InspectorRecord]));
+      const next = new Map<number, InspectorRecord>();
+      for (const id of selectedIds) {
+        const row = loaded.get(id) ?? previous.get(id);
+        if (row) next.set(id, row);
+      }
+      return next;
+    });
+  }, [selectedIds, paged.rows]);
+
   const declaredWarningResolveRef = useRef<((value: boolean) => void) | null>(null);
 
-  // Generate columns (both hooks are called to comply with React Hooks rules)
-  // Each hook uses useMemo internally, so columns are only generated once
   const salesColumns = useSalesColumns();
   const purchasesColumns = usePurchasesColumns();
-
-  // ✅ OPTIMIZED: Select only the columns we need based on type
   const tableColumns = useMemo(() => {
     if (providedColumns) return providedColumns;
     return (type === 'sales' ? salesColumns : purchasesColumns) as ColumnDef<InvoiceMap<T>>[];
   }, [providedColumns, type, salesColumns, purchasesColumns]);
 
-  // Footer totals configuration — declarative sum-per-column.
-  const footerTotalsConfig = useMemo<FooterTotalConfig[]>(() => {
-    const SALES_TOTAL_COLUMNS: (keyof SalesInvoice)[] = [
-      'exportValue',
-      'taxableBase',
-      'taxableBaseDiscount',
-      'vatAmount',
-      'vatDiscount',
-      'exemptAmount',
-      'unaffectedAmount',
-      'selectiveConsumptionTax',
-      'riceVatBase',
-      'riceVat',
-      'plasticBagTax',
-      'otherTaxes',
-      'totalAmount'
-    ];
+  const columnVisibility = useMemo<VisibilityState>(() => {
+    if (columnsMode === 'all') return {};
+    const essential = ESSENTIAL_FIELDS[type];
+    return Object.fromEntries(tableColumns.map((column) => [column.id ?? '', essential.has(column.id ?? '')] as const));
+  }, [columnsMode, type, tableColumns]);
 
-    const PURCHASES_TOTAL_COLUMNS: (keyof PurchaseInvoice)[] = [
-      'taxableBaseTaxed',
-      'vatAmountTaxed',
-      'taxableBaseMixed',
-      'vatAmountMixed',
-      'taxableBaseUntaxed',
-      'vatAmountUntaxed',
-      'nonTaxableValue',
-      'selectiveConsumptionTax',
-      'plasticBagTax',
-      'otherTaxes',
-      'totalAmount'
-    ];
-
-    const columns = type === 'sales' ? SALES_TOTAL_COLUMNS : PURCHASES_TOTAL_COLUMNS;
-    return columns.map((columnId) => ({
-      columnId: columnId as string,
-      calculate: (data: unknown[]) =>
-        (data as Record<string, unknown>[]).reduce((sum, inv) => {
-          const value = inv[columnId as string];
-          return sum + (typeof value === 'number' ? value : 0);
-        }, 0)
-    }));
-  }, [type]);
-
-  // Auto-save helper function (used by import operations)
   const autoSaveRecords = useCallback(
     async (records: InvoiceMap<T>[]) => {
       if (!company || !selectedPeriod) {
@@ -352,72 +304,17 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
     [company, selectedPeriod, type, salesRepo, purchasesRepo]
   );
 
-  // Create ref for autoSaveRecords after it's declared
   const autoSaveRecordsRef = useRef(autoSaveRecords);
   useEffect(() => {
     autoSaveRecordsRef.current = autoSaveRecords;
   }, [autoSaveRecords]);
 
-  // Load data when period changes
-  useEffect(() => {
-    if (!company || !selectedPeriod) return;
+  const afterDataChange = useCallback(() => {
+    reload();
+    void reloadPeriods();
+  }, [reload, reloadPeriods]);
 
-    let cancelled = false;
-
-    const loadPeriodData = async () => {
-      if (!cancelled) {
-        setIsLoadingData(true);
-      }
-
-      try {
-        const data =
-          type === 'sales'
-            ? await salesRepo.getAll(company.id, selectedPeriod)
-            : await purchasesRepo.getAll(company.id, selectedPeriod);
-
-        // SECURITY: Check if component is still mounted before updating state
-        if (cancelled) return;
-
-        initializeData(data as InvoiceMap<T>[]);
-      } catch {
-        if (!cancelled) {
-          showError('Error al cargar datos', {
-            description: 'No se pudieron cargar los datos del periodo'
-          });
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoadingData(false);
-        }
-      }
-    };
-
-    loadPeriodData();
-
-    // Cleanup function to prevent state updates after unmount
-    return () => {
-      cancelled = true;
-    };
-  }, [company, selectedPeriod, type, initializeData, salesRepo, purchasesRepo]);
-
-  // Simple navigation handler (no unsaved changes warning needed with auto-save)
-  const handleNavigation = useCallback(
-    (path: string) => {
-      navigate(path);
-    },
-    [navigate]
-  );
-
-  /**
-   * Checks if the current period is declared and shows warning dialog if needed.
-   * If not declared, executes the operation immediately.
-   * If declared, shows dialog and executes after confirmation, automatically marking period as undeclared.
-   *
-   * @param operationType - Type of operation being performed
-   * @param operation - Function to execute after confirmation (or immediately if not declared)
-   * @returns Promise that resolves when operation completes or is cancelled
-   */
-  // ✅ Check declared and execute - simplificado (lee del contexto)
+  /** On a "periodo declarado", confirms first and unmarks it; returns false if cancelled. */
   const checkDeclaredAndExecute = useCallback(
     async (operationType: 'import' | 'edit' | 'delete', operation: () => void | Promise<void>): Promise<boolean> => {
       if (!company || !selectedPeriod) {
@@ -425,16 +322,13 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         return true;
       }
 
-      // ✅ Leer directamente del contexto
-      const isDeclared = type === 'sales' ? period?.salesDeclared || false : period?.purchasesDeclared || false;
+      const declared = type === 'sales' ? period?.salesDeclared || false : period?.purchasesDeclared || false;
 
-      if (!isDeclared) {
-        // No está declarado, ejecutar inmediatamente
+      if (!declared) {
         await operation();
         return true;
       }
 
-      // Está declarado, mostrar warning dialog
       return new Promise((resolve) => {
         declaredWarningResolveRef.current = resolve;
         setDeclaredWarning({
@@ -460,38 +354,38 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
     [company, selectedPeriod, type, period, toggleDeclared]
   );
 
-  // Handlers - OPTIMIZED: Use refs to minimize dependencies
   const handleImportClick = useCallback(
     async (format: 'csv' | 'txt') => {
       const result = await handleImport(format);
 
+      const companyRuc = companyRef.current?.ruc;
+      if (
+        result?.success &&
+        companyRuc &&
+        !(await confirmForeignRuc(foreignRucs(result.data, companyRuc), companyRuc))
+      ) {
+        return;
+      }
+
       if (result?.success) {
-        // Check if period is declared before proceeding with import
         await checkDeclaredAndExecute('import', async () => {
-          // Si hay filas existentes, mostrar el modal de confirmación
-          if (invoicesRef.current.length > 0) {
+          // Counted from the database: the cached count is 0 while the period loads or after a failed load,
+          // and trusting it would replace the period without asking.
+          const repo = type === 'sales' ? salesRepo : purchasesRepo;
+          const existingCount = (await repo.summarize(companyRef.current!.id, selectedPeriodRef.current!, '')).count;
+          if (existingCount > 0) {
             setImportConfirmation({
               isOpen: true,
-              existingCount: invoicesRef.current.length,
+              existingCount,
               newData: result.data,
               format: format
             });
           } else {
-            // Si no hay filas existentes, importar directamente y guardar
             const saveSuccess = await autoSaveRecordsRef.current(result.data);
 
             if (saveSuccess) {
-              // Reload data from database to sync state
-              const savedData =
-                type === 'sales'
-                  ? await salesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!)
-                  : await purchasesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!);
-
-              initializeDataRef.current(savedData as InvoiceMap<T>[]);
-
-              // Emit data change event to notify Dashboard and other components
+              afterDataChange();
               emitDataImported(type, selectedPeriodRef.current!, result.data.length, 'single-file');
-
               showSuccess('Importación exitosa', {
                 description: `Se importaron y guardaron ${result.data.length} registros correctamente.`
               });
@@ -505,8 +399,8 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
           }
         });
       } else if (result) {
-        // Crear mensaje de error más específico
-        let errorMessage = 'Error al procesar el archivo';
+        // Known causes get a friendlier text; anything else shows the importer's own reason.
+        let errorMessage = result.errors[0] ?? 'Error al procesar el archivo';
 
         if (result.errors.some((e) => e.includes('Columnas faltantes'))) {
           errorMessage =
@@ -530,10 +424,9 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         });
       }
     },
-    [handleImport, type, salesRepo, purchasesRepo, checkDeclaredAndExecute] // ✅ Reduced from 9 to 5 dependencies
+    [handleImport, type, afterDataChange, checkDeclaredAndExecute, confirmForeignRuc, salesRepo, purchasesRepo]
   );
 
-  // Handler para el modal de confirmación - OPTIMIZED: Use refs
   const handleImportConfirmation = useCallback(
     async (action: 'replace' | 'append' | 'cancel') => {
       if (!importConfirmation.newData) return;
@@ -552,45 +445,50 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         return;
       }
 
-      // Replace or Append
       const newData = importConfirmation.newData;
-
-      // Auto-save to database
-      let dataToSave: InvoiceMap<T>[];
+      let saveSuccess: boolean;
+      let saved = newData.length;
+      let repeated = 0;
 
       if (action === 'replace') {
-        // Replace: save only the new data (repository will DELETE then INSERT)
-        dataToSave = newData;
+        saveSuccess = await autoSaveRecordsRef.current(newData);
       } else {
-        // Append: reload from DB and append new data
-        const existingData =
-          type === 'sales'
-            ? await salesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!)
-            : await purchasesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!);
-        dataToSave = [...(existingData as InvoiceMap<T>[]), ...newData];
+        try {
+          const repo = type === 'sales' ? salesRepo : purchasesRepo;
+          const existing = (await repo.getAll(companyRef.current!.id, selectedPeriodRef.current!)) as LedgerInvoice[];
+          // Vouchers already in the book are skipped, so importing the same file twice never duplicates it.
+          const split = splitByExisting(type, existing, newData as LedgerInvoice[]);
+          await repo.appendRecords(
+            companyRef.current!.id,
+            selectedPeriodRef.current!,
+            split.fresh as SalesInvoice[] & PurchaseInvoice[]
+          );
+          saved = split.fresh.length;
+          repeated = split.repeated.length;
+          saveSuccess = true;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          showError('Error al guardar', {
+            description: `No se pudieron guardar los cambios en la base de datos. ${reason}`
+          });
+          saveSuccess = false;
+        }
       }
 
-      const saveSuccess = await autoSaveRecordsRef.current(dataToSave);
-
       if (saveSuccess) {
-        // Reload data from database to sync state
-        const savedData =
-          type === 'sales'
-            ? await salesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!)
-            : await purchasesRepo.getAll(companyRef.current!.id, selectedPeriodRef.current!);
-
-        initializeDataRef.current(savedData as InvoiceMap<T>[]);
-
-        // Emit data change event to notify Dashboard and other components
-        emitDataImported(type, selectedPeriodRef.current!, newData.length, 'single-file');
+        afterDataChange();
+        emitDataImported(type, selectedPeriodRef.current!, saved, 'single-file');
 
         const actionText = action === 'replace' ? 'reemplazaron' : 'agregaron';
-        showSuccess('Importación exitosa', {
-          description: `Se ${actionText} y guardaron ${newData.length} registros correctamente.`
+        const skipped = repeated > 0 ? ` ${repeated} ya estaban en el libro y no se duplicaron.` : '';
+        showSuccess(saved === 0 ? 'Nada nuevo que agregar' : 'Importación exitosa', {
+          description:
+            saved === 0
+              ? `Los ${repeated} comprobantes del archivo ya estaban en el libro; no se duplicó ninguno.`
+              : `Se ${actionText} y guardaron ${saved} registros correctamente.${skipped}`
         });
       }
 
-      // Cerrar el modal
       setImportConfirmation({
         isOpen: false,
         existingCount: 0,
@@ -598,22 +496,21 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         format: null
       });
     },
-    [importConfirmation.newData, type, salesRepo, purchasesRepo] // ✅ Reduced from 8 to 4 dependencies
+    [importConfirmation.newData, type, salesRepo, purchasesRepo, afterDataChange]
   );
 
   const runExport = useCallback(
-    async (format: 'csv' | 'txt', sireOptions?: SireExportOptionsResult) => {
+    async (format: ExportFormat, sireOptions?: SireExportOptionsResult) => {
       try {
-        const filePath = await handleExport(
-          invoicesRef.current as SalesInvoice[] | PurchaseInvoice[],
-          format,
-          sireOptions
-        );
+        const records = (await loadAll()) as SalesInvoice[] | PurchaseInvoice[];
+        const filePath = await handleExport(records, format, sireOptions);
 
         if (filePath) {
-          const fileName = filePath.split('/').pop() || filePath.split('\\').pop() || 'archivo';
-          const bookType = type === 'sales' ? 'ventas' : 'compras';
-          showExportSuccess(fileName, filePath, `Se exportaron ${invoicesRef.current.length} registros de ${bookType}`);
+          showExportSuccess(
+            EXPORT_TITLES[format],
+            filePath,
+            exportedRecordsDescription(filePath, records.length, type)
+          );
         } else {
           showExportCancelled();
         }
@@ -621,14 +518,14 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         showExportError(error);
       }
     },
-    [handleExport, type]
+    [handleExport, type, loadAll]
   );
 
   const handleExportClick = useCallback(
-    async (format: 'csv' | 'txt') => {
-      // TXT es el archivo oficial SIRE — preguntamos oportunidad/correlativo antes
-      // de generar. CSV se exporta directo (uso interno).
-      if (format === 'txt') {
+    async (format: ExportFormat) => {
+      // ZIP and TXT are the official SIRE file, so the "oportunidad" is asked first.
+      if (format === 'zip' || format === 'txt') {
+        setSireFormat(format);
         setSireOptionsOpen(true);
         return;
       }
@@ -639,9 +536,9 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
 
   const handleSireOptionsConfirm = useCallback(
     (result: SireExportOptionsResult) => {
-      void runExport('txt', result);
+      void runExport(sireFormat, result);
     },
-    [runExport]
+    [runExport, sireFormat]
   );
 
   const handleFormSubmit = useCallback(
@@ -661,24 +558,20 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
           ? transformFormData(data)
           : (data as CreateInvoiceData<T>);
 
-        // Insert one row directly. The repository returns the persisted record with
-        // its real SQLite id, so we just append it locally — no nuke-and-pave, no
-        // refetching every other row.
+        let created: InspectorRecord;
         try {
-          const created =
-            type === 'sales'
-              ? await salesRepo.create(
-                  currentCompany.id,
-                  currentPeriod,
-                  invoiceData as unknown as Parameters<typeof salesRepo.create>[2]
-                )
-              : await purchasesRepo.create(
-                  currentCompany.id,
-                  currentPeriod,
-                  invoiceData as unknown as Parameters<typeof purchasesRepo.create>[2]
-                );
-
-          setInvoices((prev) => [...prev, created as InvoiceMap<T>]);
+          created = (await (type === 'sales'
+            ? salesRepo.create(
+                currentCompany.id,
+                currentPeriod,
+                invoiceData as unknown as Parameters<typeof salesRepo.create>[2]
+              )
+            : purchasesRepo.create(
+                currentCompany.id,
+                currentPeriod,
+                invoiceData as unknown as Parameters<typeof purchasesRepo.create>[2]
+              ))) as unknown as InspectorRecord;
+          afterDataChange();
         } catch (error) {
           const errorMsg = error instanceof Error ? error.message : String(error);
           showError('Error al guardar', {
@@ -687,198 +580,280 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
           return;
         }
 
-        showSuccess(successMessage.added, {
-          description: successMessage.addedDescription
+        showSuccess(addedTitleOf(type, created), {
+          description: `Total ${formatSoles(Number(created.totalAmount) || 0)} · ${PeriodUtils.formatPeriodLabel(
+            currentPeriod
+          )}`
         });
+
+        // The new record has the highest id, so with no search or sort its position follows from it.
+        setSearch('');
+        setSorting([]);
+        try {
+          const repo = type === 'sales' ? salesRepo : purchasesRepo;
+          const ids = await repo.findIds(currentCompany.id, currentPeriod, '');
+          setPendingReveal({ record: created, index: Math.max(0, ids.indexOf(created.id)) });
+        } catch {
+          // Without the position the table cannot scroll to the row; the record is already saved.
+        }
       });
     },
-    [transformFormData, successMessage, checkDeclaredAndExecute, type, salesRepo, purchasesRepo, setInvoices]
+    [transformFormData, checkDeclaredAndExecute, type, salesRepo, purchasesRepo, afterDataChange, setSearch, setSorting]
   );
 
-  const handleSelectionChange = useCallback((rows: InvoiceMap<T>[]) => {
-    setSelectedRows(rows);
-  }, []);
+  useEffect(() => {
+    if (!pendingReveal || paged.search || paged.sorting.length > 0 || paged.rowCount <= pendingReveal.index) return;
+    setActive({ row: pendingReveal.record, index: pendingReveal.index, queryKey: paged.queryKey });
+    setRevealRow({ id: pendingReveal.record.id, index: pendingReveal.index });
+    setInspectorOpen(true);
+    setPendingReveal(null);
+  }, [pendingReveal, paged.search, paged.sorting, paged.rowCount, paged.queryKey]);
 
-  // Opens the confirmation dialog
+  const handleSelectAll = useCallback(async () => {
+    const ids = await findAllIds();
+    setRowSelection(Object.fromEntries(ids.map((id) => [String(id), true])));
+  }, [findAllIds]);
+
   const handleDiscardClick = useCallback(() => {
-    if (selectedRows.length === 0) return;
+    if (selectedIds.length === 0) return;
     setIsDiscardDialogOpen(true);
-  }, [selectedRows.length]);
+  }, [selectedIds.length]);
 
-  // Actual discard logic (called after confirmation) - OPTIMIZED: Use refs
   const handleDiscardConfirmed = useCallback(async () => {
-    if (selectedRows.length === 0) return;
-
-    const idsToRemove = selectedRows.map((row) => row.id).filter(Boolean) as number[];
-    const rowCount = selectedRows.length;
-
-    // Close dialog
+    if (selectedIds.length === 0) return;
+    const rowCount = selectedIds.length;
     setIsDiscardDialogOpen(false);
 
-    // Check if period is declared before proceeding
     await checkDeclaredAndExecute('delete', async () => {
-      // Compute before the optimistic state update — invoicesRef syncs via useEffect (after render)
-      const updatedInvoices = invoicesRef.current.filter((inv) => inv.id && !idsToRemove.includes(inv.id));
+      const currentCompany = companyRef.current;
+      const currentPeriod = selectedPeriodRef.current;
+      if (!currentCompany || !currentPeriod) return;
 
-      // Optimistically update UI
-      deleteMultipleInvoices(idsToRemove);
-      setSelectedRows([]);
-
-      // Persist changes to database
-      const saved = await autoSaveRecordsRef.current(updatedInvoices);
-
-      if (saved) {
+      try {
+        const repo = type === 'sales' ? salesRepo : purchasesRepo;
+        await repo.deleteMany(currentCompany.id, currentPeriod, selectedIds);
+        setRowSelection({});
+        setActive((current) => (current && selectedIds.includes(current.row.id) ? null : current));
+        afterDataChange();
         showSuccess('Registros eliminados', {
           description: `Se eliminaron ${rowCount} registro${rowCount === 1 ? '' : 's'} correctamente.`
         });
-      } else {
-        // If save failed, show error (autoSaveRecords already shows toast)
+      } catch (error) {
+        showError('Error al eliminar', {
+          description: error instanceof Error ? error.message : String(error)
+        });
       }
     });
-  }, [selectedRows, deleteMultipleInvoices, checkDeclaredAndExecute]); // ✅ Reduced from 5 to 3 dependencies
+  }, [selectedIds, checkDeclaredAndExecute, type, salesRepo, purchasesRepo, afterDataChange]);
 
-  // Cell edit handler - saves changes and reloads data from database - OPTIMIZED: Use refs
-  const handleCellEdit = useCallback(
-    async (rowId: number, columnId: string, newValue: unknown) => {
+  /**
+   * Recalculates dependent fields, validates against SUNAT and writes everything in one UPDATE.
+   * A rejection shows the reason and throws CellEditRejectedError.
+   */
+  const handleRecordEdit = useCallback(
+    async (rowId: number, changes: Record<string, unknown>): Promise<boolean> => {
       const currentCompany = companyRef.current;
       const currentPeriod = selectedPeriodRef.current;
+      if (!currentCompany || !currentPeriod) return false;
 
-      if (!currentCompany || !currentPeriod) {
-        return;
-      }
-
-      // Check if period is declared before proceeding
-      await checkDeclaredAndExecute('edit', async () => {
+      return checkDeclaredAndExecute('edit', async () => {
         try {
-          // Find the current invoice
-          const invoice = invoicesRef.current.find((inv) => inv.id === rowId);
-          if (!invoice) {
-            return;
+          const repo = type === 'sales' ? salesRepo : purchasesRepo;
+          const invoice = findLoaded(rowId) ?? (await repo.getById(rowId, currentCompany.id));
+          if (!invoice) return;
+
+          let proposed = invoice as SalesInvoice | PurchaseInvoice;
+          let fieldsToUpdate: Record<string, unknown> = {};
+          for (const [columnId, newValue] of Object.entries(changes)) {
+            const related =
+              type === 'sales'
+                ? calculateSalesRelatedFields(proposed as SalesInvoice, columnId, newValue)
+                : calculatePurchaseRelatedFields(proposed as PurchaseInvoice, columnId, newValue);
+            fieldsToUpdate = { ...fieldsToUpdate, ...related };
+            proposed = { ...proposed, ...related } as SalesInvoice | PurchaseInvoice;
           }
 
-          // Calculate related fields using centralized logic
-          let fieldsToUpdate: Partial<InvoiceMap<T>>;
-
-          if (type === 'sales') {
-            fieldsToUpdate = calculateSalesRelatedFields(invoice as SalesInvoice, columnId, newValue) as Partial<
-              InvoiceMap<T>
-            >;
-          } else {
-            fieldsToUpdate = calculatePurchaseRelatedFields(invoice as PurchaseInvoice, columnId, newValue) as Partial<
-              InvoiceMap<T>
-            >;
+          const check = checkCellEdit(
+            type,
+            invoice as SalesInvoice | PurchaseInvoice,
+            proposed,
+            Object.keys(changes),
+            currentPeriod,
+            companyRef.current?.businessName
+          );
+          if (check.status === 'rejected') {
+            showError(check.title, { description: check.description });
+            throw new CellEditRejectedError();
           }
 
-          // Validación PVSIRE-parity cell-by-cell: aplicar los cambios sobre una copia
-          // del invoice y correr el validator de la fila. Si los errores tocan algún
-          // campo que estamos editando, abortar el guardado — nunca persistir datos
-          // que SUNAT rechazaría al exportar.
-          const proposed = { ...invoice, ...fieldsToUpdate } as InvoiceMap<T>;
-          const validation =
-            type === 'sales'
-              ? validateRvieRow(proposed as SalesInvoice, currentPeriod)
-              : validateRceRow(proposed as PurchaseInvoice, currentPeriod);
-
-          if (!validation.ok) {
-            const editedFields = new Set(Object.keys(fieldsToUpdate));
-            const blocking = validation.errors.filter((e) => editedFields.has(e.field));
-            if (blocking.length > 0) {
-              const first = blocking[0];
-              showError('Valor inválido para SIRE', {
-                description: `${first.field} (PVSIRE ${first.code}): ${first.message}`
-              });
-              return;
-            }
-          }
-
-          // ⭐ OPTIMIZED: Save all updated fields with a SINGLE database query
-          // Instead of N separate UPDATEs, this executes ONE UPDATE with multiple SET clauses
-          // Example: UPDATE table SET field1 = ?, field2 = ?, field3 = ? WHERE id = ?
-          const fieldsMap: Record<string, string | number | null> = {};
-          for (const [field, value] of Object.entries(fieldsToUpdate)) {
-            fieldsMap[field] = value as string | number | null;
-          }
-
+          const fieldsMap = fieldsToUpdate as Record<string, string | number | null>;
           if (type === 'sales') {
             await salesRepo.updateFields(currentCompany.id, currentPeriod, rowId, fieldsMap);
           } else {
             await purchasesRepo.updateFields(currentCompany.id, currentPeriod, rowId, fieldsMap);
           }
 
-          // Merge the just-saved fields into local state. The DB row matches now —
-          // no need to re-fetch hundreds/thousands of rows after a single cell edit.
-          updateInvoice(rowId, fieldsToUpdate);
+          // The row on screen already matches the database, so the window is not reloaded.
+          patchRow(rowId, fieldsToUpdate as Partial<InvoiceMap<T>>);
+          reload();
 
-          showSuccess(Object.keys(fieldsToUpdate).length > 1 ? 'Campos actualizados' : 'Celda actualizada', {
+          if (check.status === 'inconsistent') {
+            showWarning(check.title, { description: check.description });
+            return;
+          }
+
+          const updated = Object.keys(fieldsToUpdate).length;
+          showSuccess(updated > 1 ? 'Campos actualizados' : 'Celda actualizada', {
             description:
-              Object.keys(fieldsToUpdate).length > 1
-                ? `Se actualizaron ${Object.keys(fieldsToUpdate).length} campos correctamente.`
-                : 'El cambio se guardó correctamente.'
+              updated > 1 ? `Se actualizaron ${updated} campos correctamente.` : 'El cambio se guardó correctamente.'
           });
         } catch (error) {
-          showError('Error al guardar', {
-            description: 'No se pudo guardar el cambio.'
-          });
-
+          if (!(error instanceof CellEditRejectedError)) {
+            showError('Error al guardar', {
+              description: 'No se pudo guardar el cambio.'
+            });
+          }
           throw error;
         }
       });
     },
-    [type, salesRepo, purchasesRepo, checkDeclaredAndExecute, updateInvoice]
+    [type, salesRepo, purchasesRepo, checkDeclaredAndExecute, findLoaded, patchRow, reload]
   );
 
-  // ✅ OPTIMIZED: Lazy calculation de PDF data usando refs (no dependencies!)
-  const calculatePDFReportData = useCallback((): PeriodSummaryData | undefined => {
-    const currentCompany = companyRef.current;
-    const currentPeriod = selectedPeriodRef.current;
-    const currentInvoices = invoicesRef.current;
-    const currentPeriodData = periodRef.current;
+  const handleCellEdit = useCallback(
+    async (rowId: number, columnId: string, newValue: unknown) => {
+      await handleRecordEdit(rowId, { [columnId]: newValue });
+    },
+    [handleRecordEdit]
+  );
 
-    if (!currentCompany || !currentPeriod || currentInvoices.length === 0) {
-      return undefined;
-    }
+  const handleRowActivate = useCallback((row: InvoiceMap<T>, index: number) => {
+    setActive({ row: row as unknown as InspectorRecord, index, queryKey: queryKeyRef.current });
+  }, []);
 
-    const periodFormatted = currentPeriod.replace(/^(\d{4})(\d{2})$/, '$1/$2');
-    const now = new Date();
-    const day = String(now.getDate()).padStart(2, '0');
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const year = now.getFullYear();
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-    const transactionDate = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  const toggleInspector = useCallback(() => setInspectorOpen((open) => !open), []);
 
-    // Leer isDeclared del contexto
-    const isDeclared =
-      type === 'sales' ? currentPeriodData?.salesDeclared || false : currentPeriodData?.purchasesDeclared || false;
+  const handleRowOpen = useCallback(
+    (row: InvoiceMap<T>, index: number) => {
+      handleRowActivate(row, index);
+      setInspectorOpen(true);
+    },
+    [handleRowActivate]
+  );
 
-    if (type === 'sales') {
-      const salesTotals = currentInvoices.reduce(
-        (acc, invoice) => {
-          const salesInv = invoice as SalesInvoice;
-          acc.taxableBase += salesInv.taxableBase || 0;
-          acc.vatTotal += salesInv.vatAmount || 0;
-          acc.totalAmount += salesInv.totalAmount || 0;
-          return acc;
-        },
-        {
-          taxableBase: 0,
-          vatTotal: 0,
-          totalAmount: 0
-        }
+  const discardRow = useCallback((id: number, withSelection: boolean) => {
+    if (!withSelection) setRowSelection({ [String(id)]: true });
+    setIsDiscardDialogOpen(true);
+  }, []);
+
+  const renderRowMenu = useCallback(
+    ({ row, index, columnId, editCell }: RowMenuContext<InvoiceMap<T>>) => {
+      const record = row as unknown as InspectorRecord;
+      const field = columnId ? fieldOf(type, columnId) : undefined;
+      const isSelected = Boolean(rowSelection[String(record.id)]);
+      const withSelection = isSelected && selectedIds.length > 1;
+      const rowText = INVOICE_FIELDS[type].map((f) => toInputValue(f, record[f.field])).join('\t');
+      return (
+        <>
+          <DropdownMenuItem onSelect={() => handleRowOpen(row, index)}>
+            <PanelRight />
+            Ver detalle
+            <DropdownMenuShortcut>{isMac ? '↵' : 'Enter'}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={!editCell} onSelect={() => editCell && window.setTimeout(editCell)}>
+            <Pencil />
+            Editar celda
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!field}
+            onSelect={() =>
+              field && void copyToClipboard(toInputValue(field, record[field.field]), 'Valor copiado', field.label)
+            }
+          >
+            <Copy />
+            Copiar valor
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={() =>
+              void copyToClipboard(rowText, 'Fila copiada', `${voucherIdOf(type, record)} · en orden SUNAT`)
+            }
+          >
+            <ClipboardList />
+            Copiar fila
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={() => discardRow(record.id, withSelection)}
+            className="text-destructive focus:bg-destructive focus:text-destructive-foreground"
+          >
+            <Trash2 />
+            {withSelection ? `Descartar ${formatCount(selectedIds.length)} registros` : 'Descartar registro'}
+            {isSelected && <DropdownMenuShortcut>{formatShortcut('⌫')}</DropdownMenuShortcut>}
+          </DropdownMenuItem>
+        </>
       );
+    },
+    [type, rowSelection, selectedIds.length, handleRowOpen, discardRow]
+  );
 
-      return {
-        ruc: currentCompany.ruc,
-        businessName: currentCompany.businessName,
-        registryType: 'RVIE',
-        period: periodFormatted,
-        isDeclared,
-        recordCount: currentInvoices.length,
-        transactionDate,
-        totals: salesTotals
-      };
-    } else {
+  const clearSearch = useCallback(() => setSearch(''), [setSearch]);
+
+  const openSearch = useCallback(() => {
+    setSearchExpanded(true);
+    searchRef.current?.focus();
+  }, []);
+
+  useShortcut('KeyF', openSearch, { enabled: Boolean(selectedPeriod) });
+  useShortcut('KeyI', toggleInspector);
+  useShortcut('Backspace', handleDiscardClick, { enabled: selectedIds.length > 0, ignoreInInputs: true });
+
+  const calculatePDFReportData = useCallback(
+    (currentInvoices: InvoiceMap<T>[]): PeriodSummaryData | undefined => {
+      const currentCompany = companyRef.current;
+      const currentPeriod = selectedPeriodRef.current;
+      const currentPeriodData = periodRef.current;
+
+      if (!currentCompany || !currentPeriod || currentInvoices.length === 0) {
+        return undefined;
+      }
+
+      const periodFormatted = currentPeriod.replace(/^(\d{4})(\d{2})$/, '$1/$2');
+      const now = new Date();
+      const day = String(now.getDate()).padStart(2, '0');
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      const year = now.getFullYear();
+      const hours = String(now.getHours()).padStart(2, '0');
+      const minutes = String(now.getMinutes()).padStart(2, '0');
+      const seconds = String(now.getSeconds()).padStart(2, '0');
+      const transactionDate = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+
+      const declared =
+        type === 'sales' ? currentPeriodData?.salesDeclared || false : currentPeriodData?.purchasesDeclared || false;
+
+      if (type === 'sales') {
+        const salesTotals = currentInvoices.reduce(
+          (acc, invoice) => {
+            const salesInv = invoice as SalesInvoice;
+            acc.taxableBase += salesInv.taxableBase || 0;
+            acc.vatTotal += salesInv.vatAmount || 0;
+            acc.totalAmount += salesInv.totalAmount || 0;
+            return acc;
+          },
+          { taxableBase: 0, vatTotal: 0, totalAmount: 0 }
+        );
+
+        return {
+          ruc: currentCompany.ruc,
+          businessName: currentCompany.businessName,
+          registryType: 'RVIE',
+          period: periodFormatted,
+          isDeclared: declared,
+          recordCount: currentInvoices.length,
+          transactionDate,
+          totals: salesTotals
+        };
+      }
+
       const purchasesTotals = currentInvoices.reduce(
         (acc, invoice) => {
           const purchaseInv = invoice as PurchaseInvoice;
@@ -888,12 +863,7 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
           acc.totalAmount += purchaseInv.totalAmount || 0;
           return acc;
         },
-        {
-          taxableBasePurchases: 0,
-          vatPurchases: 0,
-          nonTaxableAmount: 0,
-          totalAmount: 0
-        }
+        { taxableBasePurchases: 0, vatPurchases: 0, nonTaxableAmount: 0, totalAmount: 0 }
       );
 
       return {
@@ -901,102 +871,309 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         businessName: currentCompany.businessName,
         registryType: 'RVCE',
         period: periodFormatted,
-        isDeclared,
+        isDeclared: declared,
         recordCount: currentInvoices.length,
         transactionDate,
         totals: purchasesTotals
       };
+    },
+    [type]
+  );
+
+  const summaryFields = SUMMARY_FIELDS[type];
+  const selection = useMemo(() => {
+    const count = selectedIds.length;
+    const records = count > 0 && selectedCache.size === count ? selectedIds.map((id) => selectedCache.get(id)!) : null;
+    let sums: Record<string, number> | null = null;
+    if (records) {
+      sums = Object.fromEntries(
+        summaryFields.map(({ field }) => [field, records.reduce((sum, row) => sum + (Number(row[field]) || 0), 0)])
+      );
+    } else if (count > 0 && count === paged.rowCount) {
+      sums = Object.fromEntries(summaryFields.map(({ field }) => [field, paged.totals[field] ?? 0]));
     }
-  }, [type]); // ✅ Solo 'type' como dependency - los refs se sincronizan automáticamente
+    return { count, records, sums };
+  }, [selectedIds, selectedCache, summaryFields, paged.rowCount, paged.totals]);
+
+  const inspectorRecord = active?.row ?? (selection.count === 1 ? (selection.records?.[0] ?? null) : null);
+  const inspectorPosition =
+    active && active.queryKey === paged.queryKey ? { index: active.index, count: paged.rowCount } : null;
+  const inspectorIssues = useMemo(
+    () =>
+      inspectorRecord && selectedPeriod
+        ? cellIssuesOf(type, inspectorRecord as unknown as SalesInvoice | PurchaseInvoice, selectedPeriod, ownerName)
+        : undefined,
+    [inspectorRecord, selectedPeriod, type, ownerName]
+  );
 
   if (!company) {
-    return <EmptyStateView type="no-company" onNavigateHome={() => navigate('/')} />;
+    return (
+      <EmptyStateView
+        icon={Building}
+        title="No hay empresa registrada"
+        description="Registra una empresa para comenzar a gestionar tus registros contables."
+      >
+        <Button onClick={() => navigate('/')}>Ir al resumen</Button>
+      </EmptyStateView>
+    );
   }
 
+  const busy = isLoadingData || isImporting || isExporting;
+  const isSearching = paged.search.length > 0;
+  const isEmptyPeriod = !isLoadingData && paged.periodCount === 0 && !isSearching;
+  const expectedCount = periods[type].find((p) => p.code === selectedPeriod)?.recordCount;
+  const subtitle = !selectedPeriod
+    ? 'Sin periodo seleccionado'
+    : isLoadingData
+      ? `${periodLabel} · cargando...`
+      : isSearching
+        ? `${periodLabel} · ${formatCount(paged.rowCount)} de ${formatCount(paged.periodCount)} registros`
+        : `${periodLabel} · ${formatCount(paged.periodCount)} registros`;
+
+  const compactToolbar = mainWidth !== null && mainWidth < COMPACT_TOOLBAR_WIDTH;
+  const showSearchField = !compactToolbar || searchExpanded || isSearching;
+  const addButton = (inToolbar: boolean) => (
+    <AddInvoiceButton
+      label={addButtonLabel}
+      dialogTitle={dialogTitle}
+      dialogDescription={dialogDescription}
+      FormComponent={FormComponent}
+      onSubmit={handleFormSubmit}
+      disabled={busy}
+      shortcut={inToolbar}
+      compact={inToolbar && mainWidth !== null && mainWidth < ICON_ADD_WIDTH}
+    />
+  );
+
+  const content = !selectedPeriod ? (
+    <EmptyStateView icon={Calendar} title="Selecciona un periodo" description={NO_PERIOD_HINT} />
+  ) : isLoadingData ? (
+    <EmptyStateView
+      icon={Loader2}
+      spinning
+      title="Cargando datos..."
+      description={expectedCount ? `${periodLabel} · ${formatCount(expectedCount)} registros` : periodLabel}
+    />
+  ) : (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <DeclaredStrip type={type} onReconciled={afterDataChange} />
+        {isEmptyPeriod ? (
+          <EmptyStateView
+            icon={FileText}
+            title="No hay registros para mostrar"
+            description={emptyHint(type, periodLabel)}
+          >
+            <Button variant="outline" onClick={() => void handleImportClick('csv')} disabled={busy}>
+              <Upload />
+              Importar CSV...
+            </Button>
+            <Button variant="outline" onClick={() => void handleImportClick('txt')} disabled={busy}>
+              <Upload />
+              Importar TXT...
+            </Button>
+            <div className="basis-full" />
+            {addButton(false)}
+          </EmptyStateView>
+        ) : (
+          <>
+            <DataTableToolbar
+              columnsMode={columnsMode}
+              onColumnsModeChange={setColumnsMode}
+              allColumnsCount={tableColumns.length}
+              resultCount={paged.rowCount}
+              isFiltered={isSearching}
+              onClearFilter={clearSearch}
+              selectedRows={selectedIds.length}
+              onDiscardSelected={handleDiscardClick}
+              onShowKeyColumns={() => setRevealKeyColumns((n) => n + 1)}
+            />
+            <div data-tour="table" className="min-h-0 flex-1">
+              <ErrorBoundary
+                fallback={
+                  <EmptyStateView
+                    icon={AlertCircle}
+                    tone="destructive"
+                    title="Error al cargar la tabla"
+                    description="Hubo un problema al mostrar los datos. Intenta recargar la página."
+                  >
+                    <Button variant="outline" onClick={() => window.location.reload()}>
+                      <RefreshCw />
+                      Recargar
+                    </Button>
+                  </EmptyStateView>
+                }
+              >
+                <DataTable
+                  key={type}
+                  columns={tableColumns}
+                  rows={paged.rows}
+                  rowsStart={paged.rowsStart}
+                  rowCount={paged.rowCount}
+                  onVisibleRangeChange={paged.requestRange}
+                  queryKey={paged.queryKey}
+                  sorting={paged.sorting}
+                  onSortingChange={paged.setSorting}
+                  rowSelection={rowSelection}
+                  onRowSelectionChange={setRowSelection}
+                  onSelectAll={handleSelectAll}
+                  onCellEdit={handleCellEdit}
+                  columnVisibility={columnVisibility}
+                  totals={paged.totals}
+                  cellIssues={cellIssues}
+                  activeRowId={active?.row.id ?? null}
+                  onRowActivate={handleRowActivate}
+                  onRowOpen={handleRowOpen}
+                  rowMenu={renderRowMenu}
+                  revealRow={revealRow}
+                  revealKeyColumns={revealKeyColumns}
+                  viewport={viewport}
+                />
+              </ErrorBoundary>
+            </div>
+          </>
+        )}
+      </div>
+      <SlidePanel open={inspectorOpen} width={304}>
+        <RecordInspector
+          type={type}
+          bookLabel={title}
+          periodLabel={periodLabel}
+          record={inspectorRecord}
+          position={inspectorPosition}
+          issues={inspectorIssues}
+          selection={selection}
+          onSave={handleRecordEdit}
+          onDiscardSelected={handleDiscardClick}
+        />
+      </SlidePanel>
+    </div>
+  );
+
+  const totalField = summaryFields[summaryFields.length - 1].field;
+  const showData = Boolean(selectedPeriod) && !isLoadingData;
+
   return (
-    <div className="h-screen overflow-hidden bg-background flex flex-col">
-      {/* ✅ NUEVO: Header con composición - SIN PROPS HELL */}
-      <InvoiceListHeader>
-        {/* Left side */}
-        <div className="flex items-center gap-4">
-          <InvoiceListHeader.Back onBack={() => handleNavigation('/')} />
-
-          <InvoiceListHeader.Title title={title} period={selectedPeriod} recordCount={invoices.length} />
-
-          {selectedPeriod && <DeclaredToggle type={type} disabled={isLoadingData || isImporting || isExporting} />}
-        </div>
-
-        {/* Right side */}
-        <InvoiceListHeader.Actions>
-          {selectedPeriod && (
-            <>
+    <>
+      <div ref={widthRef} aria-hidden="true" className="h-0 shrink-0" />
+      <Toolbar title={title} subtitle={subtitle}>
+        <PeriodStepper value={selectedPeriod} onChange={(code) => void goToPeriod(code)} book={type} />
+        {selectedPeriod && (
+          <div data-tour="declared" className="flex">
+            <DeclaredToggle type={type} disabled={busy} compact={mainWidth !== null && mainWidth < NARROW_WIDTH} />
+          </div>
+        )}
+        {isLoadingData && selectedPeriod && !compactToolbar && (
+          <span className="flex items-center gap-1 text-2xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Cargando...
+          </span>
+        )}
+        <ToolbarSpacer />
+        {selectedPeriod && (
+          <>
+            <div data-tour="import-export" className="flex items-center gap-1.5">
               <ImportButton
                 onImport={handleImportClick}
                 isImporting={isImporting}
                 disabled={isLoadingData || isExporting}
+                compact={compactToolbar}
               />
-
               <ExportButton
                 onExport={handleExportClick}
                 isExporting={isExporting}
-                disabled={isLoadingData || isImporting || invoices.length === 0}
+                disabled={isLoadingData || isImporting || paged.periodCount === 0}
+                compact={compactToolbar}
               />
-
               <ExportPDFButton
-                onCalculateData={calculatePDFReportData}
-                invoices={invoices as SalesInvoice[] | PurchaseInvoice[]}
-                disabled={isLoadingData || isImporting || invoices.length === 0}
+                loadInvoices={loadAll as () => Promise<SalesInvoice[] | PurchaseInvoice[]>}
+                onCalculateData={
+                  calculatePDFReportData as (
+                    invoices: SalesInvoice[] | PurchaseInvoice[]
+                  ) => PeriodSummaryData | undefined
+                }
+                disabled={isLoadingData || isImporting || paged.periodCount === 0}
+                compact={compactToolbar}
               />
-
-              <AddInvoiceButton
-                label={addButtonLabel}
-                dialogTitle={dialogTitle}
-                dialogDescription={dialogDescription}
-                FormComponent={FormComponent}
-                onSubmit={handleFormSubmit}
-                disabled={isLoadingData || isImporting || isExporting}
-              />
-            </>
-          )}
-
-          <InvoiceListHeader.Loading isLoading={isLoadingData} />
-        </InvoiceListHeader.Actions>
-      </InvoiceListHeader>
-
-      {/* Main Content */}
-      <main className="flex-1 overflow-hidden p-6">
-        {!selectedPeriod ? (
-          <EmptyStateView type="no-period" />
-        ) : isLoadingData ? (
-          <EmptyStateView type="loading" />
-        ) : (
-          <ErrorBoundary
-            fallback={
-              <div className="flex h-full items-center justify-center">
-                <div className="text-center space-y-4">
-                  <p className="text-lg font-semibold text-destructive">Error al cargar la tabla</p>
-                  <p className="text-sm text-muted-foreground">
-                    Hubo un problema al renderizar los datos. Intenta recargar la página.
-                  </p>
-                </div>
-              </div>
-            }
-          >
-            <DataTable
-              key={type}
-              columns={tableColumns}
-              data={invoices}
-              onSelectionChange={handleSelectionChange}
-              onDiscardSelected={handleDiscardClick}
-              onCellEdit={handleCellEdit}
-              enableSelection
-              totalsConfig={footerTotalsConfig}
-            />
-          </ErrorBoundary>
+            </div>
+            <div data-tour="add" className="flex">
+              {addButton(true)}
+            </div>
+          </>
         )}
-      </main>
+        {showSearchField ? (
+          <TableSearchField
+            ref={searchRef}
+            value={paged.search}
+            onChange={paged.setSearch}
+            disabled={!selectedPeriod || isLoadingData || isEmptyPeriod}
+            autoFocus={compactToolbar}
+            onBlur={(text) => !text && setSearchExpanded(false)}
+          />
+        ) : (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={openSearch}
+            disabled={!selectedPeriod || isLoadingData || isEmptyPeriod}
+            aria-label="Buscar en la tabla"
+            title={`Buscar en la tabla (${formatShortcut('F')})`}
+            className="shrink-0"
+          >
+            <Search />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleInspector}
+          aria-pressed={inspectorOpen}
+          aria-label="Mostrar inspector"
+          data-tour="panels"
+          title={`${inspectorOpen ? 'Ocultar' : 'Mostrar'} inspector (${formatShortcut('I')})`}
+          className={cn('shrink-0', inspectorOpen && 'text-primary')}
+        >
+          <PanelRight />
+        </Button>
+      </Toolbar>
 
-      {/* Modal de confirmación de importación */}
+      {content}
+
+      <StatusBar
+        end={
+          showData &&
+          summaryFields.map(({ field, label }) => (
+            <StatusValue key={field} label={label} value={formatSoles(paged.totals[field] ?? 0)} />
+          ))
+        }
+      >
+        {!selectedPeriod ? (
+          <span>Sin periodo seleccionado</span>
+        ) : isLoadingData ? (
+          <span>Leyendo registros del periodo...</span>
+        ) : (
+          <>
+            <b className="font-semibold text-foreground">
+              {isSearching
+                ? `${formatCount(paged.rowCount)} registros de ${formatCount(paged.periodCount)}`
+                : `${formatCount(paged.periodCount)} registros`}
+            </b>
+            <VisibleRange store={viewport} count={paged.rowCount} />
+            {selection.count > 0 && (
+              <span>
+                Selección: <b className="font-semibold text-foreground">{formatCount(selection.count)}</b>
+                {selection.sums && (
+                  <>
+                    {' · Total CP '}
+                    <b className="font-semibold text-foreground">{formatSoles(selection.sums[totalField] ?? 0)}</b>
+                  </>
+                )}
+              </span>
+            )}
+          </>
+        )}
+      </StatusBar>
+
       <ImportConfirmationDialog
         isOpen={importConfirmation.isOpen}
         onClose={() => setImportConfirmation({ isOpen: false, existingCount: 0, newData: null, format: null })}
@@ -1006,22 +1183,21 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         type={type}
       />
 
-      {/* Modal de confirmación de eliminación */}
       <ConfirmDiscardDialog
         isOpen={isDiscardDialogOpen}
         onOpenChange={setIsDiscardDialogOpen}
-        selectedCount={selectedRows.length}
+        selectedCount={selectedIds.length}
         onConfirm={handleDiscardConfirmed}
         onCancel={() => setIsDiscardDialogOpen(false)}
       />
 
-      {/* Modal de advertencia de periodo declarado */}
+      {foreignRucAlert}
       <DeclaredPeriodWarningDialog
         open={declaredWarning.isOpen}
         onOpenChange={(open) => {
           if (!open) {
             setDeclaredWarning({ isOpen: false, operationType: null, onConfirm: null });
-            // Resolve the pending Promise so callers don't hang
+            // Settle the pending promise so the caller is not left waiting.
             if (declaredWarningResolveRef.current) {
               declaredWarningResolveRef.current(false);
               declaredWarningResolveRef.current = null;
@@ -1038,12 +1214,16 @@ export function InvoiceListPage<T extends InvoiceType, FormData = InvoiceMap<T>>
         operationType={declaredWarning.operationType || 'import'}
       />
 
-      {/* Selector de oportunidad SIRE al exportar TXT */}
       <SireExportOptionsDialog
         open={sireOptionsOpen}
         onOpenChange={setSireOptionsOpen}
         onConfirm={handleSireOptionsConfirm}
+        type={type}
+        periodCode={selectedPeriod ?? ''}
+        declared={isDeclared}
+        format={sireFormat}
+        recordCount={paged.periodCount}
       />
-    </div>
+    </>
   );
 }

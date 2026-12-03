@@ -1,33 +1,58 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Building, Plus, ChevronRight } from 'lucide-react';
-import { Button } from '@/shared/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/components/ui/card';
-import { Dialog, DialogContent } from '@/shared/components/ui/dialog';
+import { ChevronRight, Loader2, Plus } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@/shared/components/ui/dialog';
 import { useCompany } from '@/core/presentation/contexts/company.context';
 import { AddCompanyFlow } from '../components/AddCompanyFlow';
+import { AppMark } from '../components/AppMark';
 import { setActiveCompanyId } from '@/shared/lib/storage/local-storage';
 import type { Company } from '@/core/domain/entities/company.entity';
 
-/**
- * Company Selection Page
- * Shows list of companies to select from or add a new one
- */
+const ROW_CLASS =
+  'flex w-full items-center gap-3 rounded-ctl px-2.5 py-2 text-left transition-colors hover:bg-accent ' +
+  'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40';
+
+const getInitials = (name: string): string =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase();
+
+const Window: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="flex h-screen items-center justify-center bg-sidebar p-6">
+    <div
+      className={
+        'flex h-[min(480px,100%)] w-[min(820px,100%)] overflow-hidden rounded-sheet border border-border ' +
+        'bg-popover shadow-float'
+      }
+    >
+      <aside className="flex w-[260px] shrink-0 flex-col items-center justify-center gap-1 px-6 text-center">
+        <AppMark className="mb-4 h-20 w-20" />
+        <h1 className="text-base font-semibold leading-snug">Registro de Libros Electrónicos</h1>
+        <p className="text-xs text-muted-foreground">Datos guardados solo en este equipo</p>
+      </aside>
+      <main className="flex min-w-0 flex-1 flex-col border-l border-border bg-sidebar">
+        <header className="px-4 pb-2 pt-4">
+          <h2 className="text-sm font-semibold">Selecciona una Empresa</h2>
+          <p className="text-xs text-muted-foreground">Elige una empresa para acceder al sistema o crea una nueva</p>
+        </header>
+        {children}
+      </main>
+    </div>
+  </div>
+);
+
 export const CompanySelectionPage: React.FC = () => {
   const { companies, isLoading } = useCompany();
   const [showAddCompany, setShowAddCompany] = useState(false);
 
-  /**
-   * Handle company selection
-   */
   const handleSelectCompany = (company: Company) => {
     setActiveCompanyId(company.id);
     window.location.reload();
   };
 
-  /**
-   * Handle add company completion
-   */
   const handleAddCompanyComplete = () => {
     setShowAddCompany(false);
     window.location.reload();
@@ -35,98 +60,55 @@ export const CompanySelectionPage: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div
-        className={
-          'flex h-screen items-center justify-center bg-gradient-to-br ' +
-          'from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800'
-        }
-      >
-        <div className="text-center">
-          <div
-            className={
-              'mx-auto mb-4 h-8 w-8 animate-spin rounded-full ' + 'border-4 border-primary border-t-transparent'
-            }
-          />
-          <p className="text-sm text-muted-foreground">Cargando empresas...</p>
+      <Window>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin" />
+          <p>Cargando empresas...</p>
         </div>
-      </div>
+      </Window>
     );
   }
 
   return (
     <>
-      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
-        <div className="flex min-h-screen items-center justify-center p-4">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="w-full max-w-lg"
-          >
-            <Card className="shadow-xl">
-              <CardHeader className="text-center">
-                <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                  <Building className="h-8 w-8 text-primary" />
-                </div>
-                <CardTitle className="text-2xl">Selecciona una Empresa</CardTitle>
-                <CardDescription>Elige una empresa para acceder al sistema o crea una nueva</CardDescription>
-              </CardHeader>
+      <Window>
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-1">
+          {companies.map((company) => (
+            <li key={company.id}>
+              <button type="button" className={ROW_CLASS} onClick={() => handleSelectCompany(company)}>
+                <span
+                  className={
+                    'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-ctl bg-control ' +
+                    'text-xs font-semibold text-muted-foreground shadow-control'
+                  }
+                >
+                  {getInitials(company.businessName)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{company.businessName}</span>
+                  <span className="block text-xs text-muted-foreground">RUC: {company.ruc}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-faint" />
+              </button>
+            </li>
+          ))}
+          <li>
+            <button type="button" className={`${ROW_CLASS} text-primary`} onClick={() => setShowAddCompany(true)}>
+              <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center">
+                <Plus className="h-4 w-4" />
+              </span>
+              <span className="text-sm">Agregar empresa…</span>
+            </button>
+          </li>
+        </ul>
+        <footer className="border-t border-rule px-4 py-2 text-xs text-muted-foreground">
+          Haz clic o presiona ↵ para abrir · las empresas comparten la API Key de SUNAT
+        </footer>
+      </Window>
 
-              <CardContent className="space-y-4">
-                {/* Company List */}
-                <div className="space-y-3">
-                  <AnimatePresence>
-                    {companies.map((company, index) => (
-                      <motion.div
-                        key={company.id}
-                        initial={{ opacity: 0, x: -20 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ duration: 0.3, delay: index * 0.1 }}
-                      >
-                        <Button
-                          variant="outline"
-                          className={
-                            'w-full h-auto py-4 px-4 justify-between ' +
-                            'hover:bg-accent hover:border-primary transition-all'
-                          }
-                          onClick={() => handleSelectCompany(company)}
-                        >
-                          <div className="flex items-center gap-3 flex-1 text-left">
-                            <div
-                              className={
-                                'flex h-10 w-10 items-center justify-center ' + 'rounded-lg bg-primary/10 flex-shrink-0'
-                              }
-                            >
-                              <Building className="h-5 w-5 text-primary" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium leading-tight">{company.businessName}</p>
-                              <p className="text-xs text-muted-foreground mt-1">RUC: {company.ruc}</p>
-                            </div>
-                          </div>
-                          <ChevronRight className="h-5 w-5 text-muted-foreground flex-shrink-0" />
-                        </Button>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                </div>
-
-                {/* Add New Company Button */}
-                <div className="pt-4 border-t">
-                  <Button variant="default" className="w-full gap-2" onClick={() => setShowAddCompany(true)}>
-                    <Plus className="h-4 w-4" />
-                    Agregar Nueva Empresa
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </motion.div>
-        </div>
-      </div>
-
-      {/* Add Company Dialog */}
       <Dialog open={showAddCompany} onOpenChange={setShowAddCompany}>
-        <DialogContent className="max-w-2xl p-0 gap-0 overflow-hidden">
+        <DialogContent className="max-w-[460px] gap-0 overflow-hidden p-0">
+          <DialogTitle className="sr-only">Agregar empresa</DialogTitle>
           <AddCompanyFlow onComplete={handleAddCompanyComplete} onCancel={() => setShowAddCompany(false)} />
         </DialogContent>
       </Dialog>

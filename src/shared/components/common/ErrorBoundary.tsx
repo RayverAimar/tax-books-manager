@@ -23,7 +23,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(_error: Error, _errorInfo: ErrorInfo) {
-    // Error logged in state
+    // Intentionally empty: getDerivedStateFromError already stores the error in state.
   }
 
   private handleReload = () => {

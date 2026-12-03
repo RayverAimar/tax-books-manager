@@ -39,7 +39,6 @@ describe('CompanyProvider', () => {
     );
     await waitFor(() => expect(screen.getByTestId('loaded').textContent).toBe('ready'));
     expect(ctx?.companies).toHaveLength(1);
-    // 1 company → auto-select
     expect(ctx?.company?.id).toBe(1);
   });
 
@@ -119,7 +118,6 @@ describe('useHasCompany / useActiveCompany', () => {
   });
 });
 
-// Test the factory directly to cover unused branches
 describe('aCompany factory', () => {
   it('produce defaults overridables', () => {
     expect(aCompany().ruc).toBeDefined();

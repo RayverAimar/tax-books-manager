@@ -1,60 +1,41 @@
-import React from 'react';
-import { Building, Calendar, Loader2 } from 'lucide-react';
-import { Button } from '@/shared/components/ui/button';
+import type { ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { cn } from '@/shared/lib/utils';
 
-/**
- * Empty State View Props
- */
 interface EmptyStateViewProps {
-  type: 'no-company' | 'no-period' | 'loading';
-  onNavigateHome?: () => void;
+  icon: LucideIcon;
+  title: string;
+  description?: ReactNode;
+  children?: ReactNode;
+  tone?: 'default' | 'destructive';
+  spinning?: boolean;
+  className?: string;
 }
 
-/**
- * Empty State View Component
- * Displays different empty states based on context
- */
-export const EmptyStateView: React.FC<EmptyStateViewProps> = ({ type, onNavigateHome }) => {
-  if (type === 'loading') {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-center space-y-4">
-          <Loader2 className="mx-auto h-12 w-12 animate-spin text-primary" />
-          <p className="text-sm text-muted-foreground">Cargando datos...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (type === 'no-company') {
-    return (
-      <div className="flex h-screen items-center justify-center">
-        <div className="text-center space-y-4 max-w-md">
-          <Building className="mx-auto h-16 w-16 text-muted-foreground" />
-          <h2 className="text-2xl font-bold">No hay empresa registrada</h2>
-          <p className="text-sm text-muted-foreground">
-            Por favor, registra una empresa para comenzar a gestionar tus registros contables
-          </p>
-          {onNavigateHome && (
-            <Button onClick={onNavigateHome} className="mt-4">
-              Volver al Dashboard
-            </Button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  // type === 'no-period'
+export function EmptyStateView({
+  icon: Icon,
+  title,
+  description,
+  children,
+  tone = 'default',
+  spinning = false,
+  className
+}: EmptyStateViewProps) {
   return (
-    <div className="flex h-full items-center justify-center">
-      <div className="text-center space-y-4 max-w-md">
-        <Calendar className="mx-auto h-16 w-16 text-muted-foreground" />
-        <h2 className="text-2xl font-bold">Selecciona un periodo</h2>
-        <p className="text-sm text-muted-foreground">
-          Usa el selector de periodo en la parte superior para ver y gestionar tus registros
-        </p>
+    <div className={cn('flex h-full min-h-0 flex-1 items-center justify-center p-6', className)}>
+      <div className="flex max-w-[380px] flex-col items-center text-center">
+        <Icon
+          className={cn(
+            'mb-3 h-9 w-9',
+            tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground',
+            spinning && 'animate-spin'
+          )}
+          strokeWidth={1.5}
+        />
+        <h2 className="text-base font-semibold">{title}</h2>
+        {description && <p className="mt-1 text-xs text-muted-foreground">{description}</p>}
+        {children && <div className="mt-3 flex flex-wrap justify-center gap-2">{children}</div>}
       </div>
     </div>
   );
-};
+}

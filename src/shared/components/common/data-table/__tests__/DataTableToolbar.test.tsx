@@ -1,53 +1,49 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { DataTableToolbar } from '../DataTableToolbar';
 
-function makeTable(filteredCount = 0) {
-  return {
-    getFilteredRowModel: () => ({ rows: new Array(filteredCount) })
-  } as unknown as Parameters<typeof DataTableToolbar>[0]['table'];
+function renderToolbar(props: Partial<ComponentProps<typeof DataTableToolbar>> = {}) {
+  const handlers = { onColumnsModeChange: vi.fn(), onClearFilter: vi.fn(), onDiscardSelected: vi.fn() };
+  render(
+    <DataTableToolbar
+      columnsMode="essential"
+      allColumnsCount={51}
+      resultCount={0}
+      isFiltered={false}
+      selectedRows={0}
+      {...handlers}
+      {...props}
+    />
+  );
+  return handlers;
 }
 
 describe('DataTableToolbar', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it('actualiza globalFilter tras debounce de 300ms', () => {
-    const setFilter = vi.fn();
-    render(<DataTableToolbar table={makeTable()} globalFilter="" setGlobalFilter={setFilter} selectedRows={0} />);
-    fireEvent.change(screen.getByPlaceholderText(/Buscar/), { target: { value: 'abc' } });
-    // No llamó todavía
-    expect(setFilter).not.toHaveBeenCalledWith('abc');
-    act(() => {
-      vi.advanceTimersByTime(350);
-    });
-    expect(setFilter).toHaveBeenCalledWith('abc');
+  it('cambia entre columnas esenciales y todas', () => {
+    const { onColumnsModeChange } = renderToolbar();
+    fireEvent.mouseDown(screen.getByText('Todas (51)'));
+    expect(onColumnsModeChange).toHaveBeenCalledWith('all');
   });
 
-  it('botón limpiar aparece y resetea de inmediato', () => {
-    const setFilter = vi.fn();
-    render(<DataTableToolbar table={makeTable(2)} globalFilter="x" setGlobalFilter={setFilter} selectedRows={0} />);
-    expect(screen.getByText(/2 resultados/)).toBeInTheDocument();
+  it('lleva a las columnas del contador', () => {
+    const onShowKeyColumns = vi.fn();
+    renderToolbar({ onShowKeyColumns });
+    fireEvent.click(screen.getByRole('button', { name: /Columnas del contador/ }));
+    expect(onShowKeyColumns).toHaveBeenCalled();
+  });
+
+  it('con búsqueda muestra los resultados y limpia el filtro', () => {
+    const { onClearFilter } = renderToolbar({ isFiltered: true, resultCount: 2757 });
+    expect(screen.getByText('2,757 resultados')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Limpiar filtro'));
-    expect(setFilter).toHaveBeenCalledWith('');
+    expect(onClearFilter).toHaveBeenCalled();
   });
 
-  it('muestra botón Descartar cuando hay selección', () => {
-    const onDiscard = vi.fn();
-    render(
-      <DataTableToolbar
-        table={makeTable()}
-        globalFilter=""
-        setGlobalFilter={() => undefined}
-        selectedRows={3}
-        onDiscardSelected={onDiscard}
-      />
-    );
-    fireEvent.click(screen.getByText(/Descartar 3/));
-    expect(onDiscard).toHaveBeenCalled();
+  it('con selección muestra el conteo y descarta', () => {
+    const { onDiscardSelected } = renderToolbar({ selectedRows: 3 });
+    expect(screen.getByText('seleccionados')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Descartar 3 registros/));
+    expect(onDiscardSelected).toHaveBeenCalled();
   });
 });

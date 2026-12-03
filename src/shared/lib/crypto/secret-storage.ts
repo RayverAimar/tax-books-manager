@@ -1,32 +1,16 @@
 import { load, type Store } from '@tauri-apps/plugin-store';
 
-/**
- * Cifrado/descifrado de secretos (ej. API key de PeruAPI).
+/*
+ * Encryption of secrets (e.g. the PeruAPI key) with AES-GCM 256 and a random 12-byte IV per secret.
+ * The KEK (256 random bits, generated on first use) lives in `secrets.store` via
+ * `@tauri-apps/plugin-store`, separate from the .sqlite, so a leaked DB backup does not expose secrets.
  *
- * ## Modelo de amenaza que mitigamos
- * - Usuario hace backup del `.sqlite` y lo sube a un repo / drive: el atacante
- *   ve `ciphertext+iv` en `app_settings.value`, sin la KEK no puede descifrar.
- * - Usuario comparte el archivo de DB con un contador sin pensarlo: igual,
- *   secreto no recuperable solo con el .sqlite.
+ * Not mitigated: an attacker with full disk access can read the KEK file, and one controlling the
+ * running process can read it from memory. Covering the first would need an OS secret store
+ * (Keychain / Credential Manager, or `tauri-plugin-stronghold` plus a user passphrase).
  *
- * ## Lo que NO mitigamos (sería deshonesto decir lo contrario)
- * - Atacante con acceso completo al disco del usuario: la KEK vive en otro
- *   archivo del app data dir (`secrets.store`) — lo puede leer si está local.
- *   Para protegernos de ese caso haría falta un secret store del sistema
- *   operativo (Keychain en macOS, Credential Manager en Windows). Tauri ofrece
- *   `tauri-plugin-stronghold` pero requiere agregar dependencia Rust + un
- *   passphrase del usuario. Dejado para más adelante.
- * - Atacante con control del proceso en runtime: puede leer la KEK desde
- *   memoria. No hay defensa razonable contra esto en una webview.
- *
- * ## Diseño
- * - **KEK** (key encryption key): 256 bits aleatorios generados en el primer
- *   uso. Persistida vía `@tauri-apps/plugin-store` en un archivo separado del
- *   .sqlite. Nunca sale de la app.
- * - **Cifrado**: AES-GCM 256 con IV aleatorio de 12 bytes por secreto.
- * - **Formato persistido**: `"enc:v1:" + base64(iv) + ":" + base64(ciphertext)`.
- *   El prefijo permite distinguir secretos cifrados de valores legacy en
- *   plaintext y migrarlos en el primer acceso.
+ * Persisted format: "enc:v1:" + base64(iv) + ":" + base64(ciphertext). The prefix tells encrypted
+ * values from legacy plaintext ones, which are migrated on first access.
  */
 
 const KEK_STORE_FILE = 'secrets.store';
@@ -79,10 +63,6 @@ async function getOrCreateKey(): Promise<CryptoKey> {
   return cachedKey;
 }
 
-/**
- * Cifra un string. Devuelve un blob auto-contenido (prefijo + iv + ciphertext)
- * que se puede pasar tal cual a `decryptSecret`.
- */
 export async function encryptSecret(plaintext: string): Promise<string> {
   const key = await getOrCreateKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -91,17 +71,11 @@ export async function encryptSecret(plaintext: string): Promise<string> {
   return `${ENC_PREFIX}${bytesToB64(iv)}:${bytesToB64(new Uint8Array(ct))}`;
 }
 
-/**
- * Descifra un blob generado por `encryptSecret`. Si el input no tiene el prefijo
- * (valor legacy en plaintext), lo devuelve tal cual para que el caller migre.
- */
 export async function decryptSecret(blob: string): Promise<string> {
   if (!blob.startsWith(ENC_PREFIX)) {
-    // Legacy: el valor está sin cifrar (DB pre-migración). Devolverlo para que el
-    // caller lo re-encripte y persista.
+    // Legacy plaintext (pre-migration DB): returned as-is so the caller re-encrypts and persists it.
     return blob;
   }
-  // Formato: "enc:v1:<ivB64>:<ctB64>" — 4 partes al hacer split.
   const parts = blob.split(':');
   if (parts.length !== 4 || parts[0] !== 'enc' || parts[1] !== 'v1') {
     throw new Error('Secreto cifrado con formato inválido');
@@ -119,7 +93,6 @@ export async function decryptSecret(blob: string): Promise<string> {
   return new TextDecoder().decode(pt);
 }
 
-/** True si el blob ya está cifrado. */
 export function isEncrypted(blob: string): boolean {
   return blob.startsWith(ENC_PREFIX);
 }

@@ -1,22 +1,15 @@
 import { Profiler, type ReactNode } from 'react';
 
 /**
- * Instrumentación de performance solo para DEV.
+ * DEV-only performance instrumentation. From the DevTools console:
  *
- * Uso desde la consola del Web Inspector / DevTools:
+ *   __perfDebug.enable()   // start recording
+ *   __perfDebug.reset()    // clear the buffer, right before reproducing the action
+ *   __perfDebug.flush()    // print summary: long tasks, renders per component, measures
+ *   __perfDebug.disable()
  *
- *   __perfDebug.enable()        // empieza a registrar
- *   __perfDebug.reset()         // limpia buffer (úsalo justo antes de reproducir)
- *   // ... haz la acción que lagea (click, sort, abrir dialog) ...
- *   __perfDebug.flush()         // imprime resumen: long tasks, renders por componente, measures
- *   __perfDebug.disable()       // apaga
- *
- * Datos que captura:
- *  - long tasks (>50ms bloqueando main thread, vía PerformanceObserver)
- *  - renders por componente (id + count + tiempo total y promedio, vía React Profiler API)
- *  - measures con nombre (vía __perfDebug.mark / measureSync)
- *
- * No corre en producción — `import.meta.env.DEV` gatea todo el módulo.
+ * Captures long tasks (>50ms, PerformanceObserver), renders per component (React Profiler)
+ * and named measures (__perfDebug.mark / measureSync). Gated by `import.meta.env.DEV`.
  */
 
 interface LongTaskEntry {
@@ -63,7 +56,7 @@ export function enable(): void {
     });
     state.observer.observe({ entryTypes: ['longtask'] });
   } catch {
-    // WebKit no siempre soporta longtask. Igual seguimos: renders + measures funcionan.
+    // WebKit does not always support longtask; renders and measures still work.
     console.warn('[perf-debug] PerformanceObserver longtask no disponible — renders/measures sí.');
   }
 
@@ -104,10 +97,7 @@ export function measureSync<T>(name: string, fn: () => T): T {
   }
 }
 
-/**
- * Callback para `<Profiler onRender>` de React. Solo registra si está habilitado.
- * El Profiler en sí siempre se ejecuta (overhead mínimo) — la decisión de loggear vive acá.
- */
+/** `<Profiler onRender>` callback; records only when enabled. */
 export function recordRender(
   id: string,
   phase: 'mount' | 'update' | 'nested-update',
@@ -121,7 +111,7 @@ export function recordRender(
   existing.totalBase += baseDuration;
   if (actualDuration > existing.maxActual) existing.maxActual = actualDuration;
   state.renders.set(id, existing);
-  // phase no se acumula porque mezclar mount+update en la misma row simplifica la lectura
+  // phase is not accumulated: mixing mount and update in one row keeps the output readable
   void phase;
 }
 
@@ -174,13 +164,7 @@ export function flush(): void {
   console.groupEnd();
 }
 
-/**
- * Wrapper de React.Profiler que solo se monta en dev. En prod devuelve children
- * directo → cero overhead de Profiler en el árbol de React.
- *
- * Uso:
- *   <DevProfiler id="DataTable"><MyTree /></DevProfiler>
- */
+/** React.Profiler wrapper mounted only in dev; in prod it returns children directly, with zero overhead. */
 export function DevProfiler({ id, children }: { id: string; children: ReactNode }) {
   if (!import.meta.env.DEV) return <>{children}</>;
   return (
@@ -190,7 +174,6 @@ export function DevProfiler({ id, children }: { id: string; children: ReactNode 
   );
 }
 
-// Exponer en window para uso desde consola. Solo dev.
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__perfDebug = {
     enable,

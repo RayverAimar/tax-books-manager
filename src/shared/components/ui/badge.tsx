@@ -5,15 +5,16 @@ import { cn } from '@/shared/lib/utils';
 
 const badgeVariants = cva(
   [
-    'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors',
+    'inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-item border px-1.5 text-2xs font-medium',
     'focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2'
   ],
   {
     variants: {
       variant: {
-        default: 'border-transparent bg-primary text-primary-foreground hover:bg-primary/80',
-        secondary: 'border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        destructive: 'border-transparent bg-destructive text-destructive-foreground hover:bg-destructive/80',
+        default: 'border-transparent bg-tint text-tint-foreground',
+        secondary: 'border-transparent bg-muted text-muted-foreground',
+        destructive: 'border-transparent bg-neg-bg text-destructive',
+        warning: 'border-transparent bg-warn-bg text-warn',
         outline: 'text-foreground'
       }
     },

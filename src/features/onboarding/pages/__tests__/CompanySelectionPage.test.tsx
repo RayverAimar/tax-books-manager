@@ -5,10 +5,6 @@ vi.mock('@/core/presentation/contexts/company.context', () => ({ useCompany: () 
 vi.mock('@/features/onboarding/components/AddCompanyFlow', () => ({
   AddCompanyFlow: () => <div data-testid="add-flow" />
 }));
-vi.mock('framer-motion', () => ({
-  motion: { div: ({ children }: { children: React.ReactNode }) => <div>{children}</div> },
-  AnimatePresence: ({ children }: { children: React.ReactNode }) => <>{children}</>
-}));
 
 import { render, screen, fireEvent } from '@testing-library/react';
 import { CompanySelectionPage } from '../CompanySelectionPage';
@@ -31,9 +27,19 @@ describe('CompanySelectionPage', () => {
     expect(screen.getByText(/20100070970/)).toBeInTheDocument();
   });
 
-  it('botón Agregar Nueva Empresa abre el flow', () => {
+  it('fila Agregar empresa abre el flow', () => {
     useCompanyMock.mockReturnValue({ companies: [], isLoading: false });
     render(<CompanySelectionPage />);
-    fireEvent.click(screen.getByText('Agregar Nueva Empresa'));
+    fireEvent.click(screen.getByText('Agregar empresa…'));
+    expect(screen.getByTestId('add-flow')).toBeInTheDocument();
+  });
+
+  it('muestra las iniciales de la empresa', () => {
+    useCompanyMock.mockReturnValue({
+      companies: [aCompany({ id: 1, businessName: 'Distribuidora Andina SAC', ruc: '20100070970' })],
+      isLoading: false
+    });
+    render(<CompanySelectionPage />);
+    expect(screen.getByText('DA')).toBeInTheDocument();
   });
 });

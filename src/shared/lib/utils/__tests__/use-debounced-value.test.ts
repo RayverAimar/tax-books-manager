@@ -33,7 +33,7 @@ describe('useDebouncedValue', () => {
     act(() => vi.advanceTimersByTime(150));
     rerender({ v: 'c' });
     act(() => vi.advanceTimersByTime(150));
-    expect(result.current).toBe('a'); // still pending
+    expect(result.current).toBe('a');
     act(() => vi.advanceTimersByTime(100));
     expect(result.current).toBe('c');
   });

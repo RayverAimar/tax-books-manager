@@ -1,17 +1,11 @@
 /**
- * Harness de perf solo para DEV. Renderiza <DataTable> con N facturas sintéticas
- * sin tocar Tauri APIs ni DB. Activado por query string:
- *
- *   ?perf=500                     baseline (todo activado)
- *   ?perf=500&nosticky=1          inyecta CSS que desactiva sticky en select column
- *   ?perf=500&notransition=1      desactiva transition-colors en filas
- *   ?perf=500&trivialcells=1      reemplaza todos los cell renderers por () => null
- *   ?perf=500&fewcols=10          renderiza solo las primeras 10 columnas
- *
- * Cada flag aisla un costo conocido para A/B en Playwright.
+ * Dev-only perf harness: renders <DataTable> with N synthetic invoices, no Tauri APIs or DB. Flags are query-string
+ * toggles (?perf=500&nosticky=1, notransition, trivialcells, fewcols=10) that isolate one known cost each for A/B in
+ * Playwright.
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import type { RowSelectionState, SortingState } from '@tanstack/react-table';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '@/shared/components/common/data-table/DataTable';
 import { useSalesColumns } from '@/features/sales/components/SalesColumns';
@@ -70,7 +64,7 @@ interface Flags {
   noSticky: boolean;
   noTransition: boolean;
   trivialCells: boolean;
-  fewCols: number; // 0 = todas
+  fewCols: number;
   overscan: number | undefined;
 }
 
@@ -93,7 +87,6 @@ export function PerfHarness({ rowCount }: { rowCount: number }) {
   const baseColumns = useSalesColumns();
   const [data] = useState<SalesInvoice[]>(() => Array.from({ length: rowCount }, (_, i) => makeMockInvoice(i)));
 
-  // Transformar columnas según flags.
   const columns = useMemo(() => {
     let cols = baseColumns as ColumnDef<SalesInvoice>[];
     if (flags.fewCols > 0) cols = cols.slice(0, flags.fewCols);
@@ -103,15 +96,14 @@ export function PerfHarness({ rowCount }: { rowCount: number }) {
     return cols;
   }, [baseColumns, flags.fewCols, flags.trivialCells]);
 
-  // CSS overrides — inyectados como <style> en el head. Más fáciles de revertir
-  // que tocar la fuente, y aplican exactamente el override que queremos medir.
+  // Injected as <style>: easier to revert than editing the source, and it applies exactly the override being measured.
   useEffect(() => {
     const overrides: string[] = [];
     if (flags.noSticky) {
       overrides.push('thead th, tbody td, tfoot td { position: static !important; }');
     }
     if (flags.noTransition) {
-      overrides.push('tbody tr { transition: none !important; }');
+      overrides.push('tbody td { box-shadow: none !important; }');
     }
     if (overrides.length === 0) return;
     const style = document.createElement('style');
@@ -129,6 +121,9 @@ export function PerfHarness({ rowCount }: { rowCount: number }) {
       flags
     };
   }, [data.length, flags]);
+
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
 
   const flagSummary = [
     flags.noSticky && 'noSticky',
@@ -148,13 +143,28 @@ export function PerfHarness({ rowCount }: { rowCount: number }) {
       <p className="mb-4 text-xs text-muted-foreground">
         Consola: <code>__perfDebug.enable(); __perfDebug.reset()</code> → interactuar → <code>__perfDebug.flush()</code>
       </p>
-      {/* min-h-0 es necesario para que flex-1 + overflow-y-auto del DataTable
-          interior realmente limiten altura. Sin esto el contenedor crece al tamaño
-          del contenido y `overflow-y-auto` nunca se activa → virtualizer mide
-          el full height y rendea todas las filas. */}
+      {/*
+        min-h-0 lets flex-1 + overflow-y-auto of the inner DataTable cap the height; without it the virtualizer
+        renders every row.
+      */}
       <div className="min-h-0 flex-1">
-        <DataTable columns={columns} data={data} enableSelection overscanOverride={flags.overscan} />
+        <DataTable
+          columns={columns}
+          rows={data}
+          rowsStart={0}
+          rowCount={data.length}
+          onVisibleRangeChange={noop}
+          queryKey="harness"
+          sorting={sorting}
+          onSortingChange={setSorting}
+          rowSelection={rowSelection}
+          onRowSelectionChange={setRowSelection}
+          onSelectAll={() => setRowSelection(Object.fromEntries(data.map((row) => [String(row.id), true])))}
+          overscanOverride={flags.overscan}
+        />
       </div>
     </div>
   );
 }
+
+function noop() {}

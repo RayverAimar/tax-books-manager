@@ -1,19 +1,41 @@
 import { useState, useEffect } from 'react';
 import { useForm, Controller } from 'react-hook-form';
-import { format } from 'date-fns';
-import { Loader2, Search, Edit2, ChevronDown } from 'lucide-react';
+import { Info, Loader2, Search } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
-import { Label } from '@/shared/components/ui/label';
 import { DatePicker } from '@/shared/components/ui/date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/components/ui/select';
 import { Alert, AlertDescription } from '@/shared/components/ui/alert';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/shared/components/ui/collapsible';
-import { ApiPeruService } from '@/core/services/api-peru.service';
+import { formatShortcut } from '@/shared/components/shell/format';
+import {
+  AdditionalFields,
+  FormRow,
+  FormSection,
+  NumberInput,
+  StackedField,
+  selectOnClick,
+  defaultIssueDate
+} from './form-layout';
+import { API_PERU_FAILURE_MESSAGES, ApiPeruService } from '@/core/services/api-peru.service';
 import { useCompany } from '@/core/presentation/contexts/company.context';
 import { usePeriod } from '@/core/presentation/contexts/period.context';
 import { RepositoryFactory } from '@/core/infrastructure/repositories/repository.factory';
 import type { SalesInvoiceFormData } from '@/features/sales/lib/sales-transform';
+
+const ADDITIONAL_FIELDS: { name: keyof SalesInvoiceFormData; label: string }[] = [
+  { name: 'exportValue', label: 'Valor Facturado Exportación' },
+  { name: 'taxableBaseDiscount', label: 'Dscto BI' },
+  { name: 'vatDiscount', label: 'Dscto IGV/IPM' },
+  { name: 'exemptAmount', label: 'Mto Exonerado' },
+  { name: 'unaffectedAmount', label: 'Mto Inafecto' },
+  { name: 'selectiveConsumptionTax', label: 'ISC' },
+  { name: 'riceVatBase', label: 'BI Grav IVAP' },
+  { name: 'riceVat', label: 'IVAP' },
+  { name: 'plasticBagTax', label: 'ICBPER' },
+  { name: 'otherTaxes', label: 'Otros Tributos' }
+];
+
+const FILLED = { shouldValidate: true, shouldDirty: true } as const;
 
 interface SalesInvoiceFormProps {
   onSubmit: (data: SalesInvoiceFormData) => void | Promise<void>;
@@ -29,7 +51,6 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isEditingCompanyInfo, setIsEditingCompanyInfo] = useState(false);
-  const [isAdditionalFieldsOpen, setIsAdditionalFieldsOpen] = useState(false);
 
   const {
     register,
@@ -37,14 +58,16 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     setValue,
     watch,
     control,
+    clearErrors,
+    trigger,
     formState: { errors }
   } = useForm<SalesInvoiceFormData>({
-    mode: 'onBlur', // Changed from 'onChange' to reduce render cost during mount
+    mode: 'onTouched',
     defaultValues: {
       ruc: company?.ruc || '',
       businessName: company?.businessName || '',
       period: selectedPeriod || '',
-      issueDate: format(new Date(), 'yyyy-MM-dd'),
+      issueDate: defaultIssueDate(selectedPeriod),
       dueDate: undefined,
       voucherType: '01', // Default to factura
       voucherSeries: 'F001',
@@ -73,7 +96,6 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     }
   });
 
-  // Watch for changes
   const voucherType = watch('voucherType');
   const voucherStatus = watch('voucherStatus');
   const customerDocType = watch('customerDocType');
@@ -81,7 +103,6 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
   const totalAmount = watch('totalAmount');
   const vatPercentage = watch('vatPercentage');
 
-  // Auto-update serie based on document type
   useEffect(() => {
     if (voucherType === '01') {
       setValue('voucherSeries', 'F001');
@@ -90,21 +111,19 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     }
   }, [voucherType, setValue]);
 
-  // Clear document number and name when document type changes
   useEffect(() => {
     setValue('customerDocNumber', '');
     setValue('customerName', '');
+    clearErrors(['customerDocNumber', 'customerName']);
     setLookupError(null);
-  }, [customerDocType, setValue]);
+  }, [customerDocType, setValue, clearErrors]);
 
-  // Auto-calculate amounts when total or VAT% changes
   useEffect(() => {
     const total = parseFloat(totalAmount || '0') || 0;
     const vat = parseFloat(vatPercentage || '18') || 18;
 
     if (total > 0) {
-      // Calculate base and VAT: Total = Base + VAT
-      // Base = Total / (1 + VAT/100)
+      // Total = Base + VAT, so Base = Total / (1 + VAT/100)
       const base = total / (1 + vat / 100);
       const vatAmount = total - base;
 
@@ -116,7 +135,6 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     }
   }, [totalAmount, vatPercentage, setValue]);
 
-  // Lookup RUC/DNI
   const handleLookup = async () => {
     if (!customerDocNumber) {
       setLookupError('Ingrese un número de documento');
@@ -127,7 +145,6 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     setLookupError(null);
 
     try {
-      // Get API key from database - REQUIRED, no fallback
       const settingsRepo = RepositoryFactory.getSettingsRepository();
       const apiKey = await settingsRepo.getApiKey();
       if (!apiKey || apiKey.trim() === '') {
@@ -136,30 +153,39 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
       }
 
       if (customerDocType === '6') {
-        // RUC lookup
         if (!ApiPeruService.isValidRuc(customerDocNumber)) {
           setLookupError('RUC inválido (11 dígitos + dígito verificador)');
           return;
         }
         const data = await ApiPeruService.queryRuc(customerDocNumber, apiKey);
-        setValue('customerName', data.razon_social);
+        setValue('customerName', data.razon_social, FILLED);
       } else if (customerDocType === '1') {
-        // DNI lookup
         if (!ApiPeruService.isValidDni(customerDocNumber)) {
           setLookupError('DNI inválido (debe tener 8 dígitos)');
           return;
         }
         const data = await ApiPeruService.queryDni(customerDocNumber, apiKey);
-        setValue('customerName', data.cliente);
+        setValue('customerName', data.cliente, FILLED);
       } else {
         setLookupError('Tipo de documento no soportado para consulta automática');
       }
     } catch (error) {
-      setLookupError(error instanceof Error ? error.message : 'Error al consultar documento');
+      const reason = ApiPeruService.classifyError(error);
+      if (reason === 'invalid-key') {
+        RepositoryFactory.getSettingsRepository()
+          .clearApiKeyVerified()
+          .catch(() => undefined);
+      }
+      setLookupError(API_PERU_FAILURE_MESSAGES[reason]);
     } finally {
       setIsLookingUp(false);
     }
   };
+
+  const setSelect = (name: 'voucherType' | 'voucherStatus' | 'customerDocType', value: string) =>
+    setValue(name, value, { shouldDirty: true });
+
+  const docNumberField = register('customerDocNumber', { required: 'Documento requerido' });
 
   const onFormSubmit = async (data: SalesInvoiceFormData) => {
     setIsSubmitting(true);
@@ -170,499 +196,277 @@ export function SalesInvoiceForm({ onSubmit, onCancel, defaultValues }: SalesInv
     }
   };
 
+  const submitOnShortcut = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void handleSubmit(onFormSubmit)();
+    }
+  };
+
   return (
-    <form onSubmit={handleSubmit(onFormSubmit)} className="space-y-6">
-      {/* Company Info Section */}
-      <div className="space-y-4 rounded-lg border bg-muted/50 p-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Información del Emisor</h3>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsEditingCompanyInfo(!isEditingCompanyInfo)}
-          >
-            <Edit2 className="mr-2 h-4 w-4" />
-            {isEditingCompanyInfo ? 'Bloquear' : 'Editar'}
-          </Button>
-        </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="ruc">RUC del Emisor</Label>
-            <Input
-              id="ruc"
-              {...register('ruc')}
-              disabled={!isEditingCompanyInfo}
-              className={!isEditingCompanyInfo ? 'bg-muted' : ''}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="businessName">Razón Social del Emisor</Label>
-            <Input
-              id="businessName"
-              {...register('businessName')}
-              disabled={!isEditingCompanyInfo}
-              className={!isEditingCompanyInfo ? 'bg-muted' : ''}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Period Section (Read-only) */}
-      <div className="space-y-2">
-        <Label htmlFor="period">Periodo Tributario</Label>
-        <Input id="period" {...register('period')} disabled className="bg-muted" placeholder="YYYYMM" />
-        <p className="text-xs text-muted-foreground">Periodo actual seleccionado</p>
-      </div>
-
-      {/* Invoice Details Section */}
-      <div className="space-y-4 rounded-lg border p-4">
-        <h3 className="text-sm font-semibold">Datos del Comprobante</h3>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="issueDate">
-              Fecha de Emisión <span className="text-destructive">*</span>
-            </Label>
-            <Controller
-              name="issueDate"
-              control={control}
-              rules={{ required: 'Fecha requerida' }}
-              render={({ field }) => (
-                <DatePicker value={field.value} onChange={field.onChange} placeholder="dd/mm/yyyy" />
-              )}
-            />
-            {errors.issueDate && <p className="text-xs text-destructive">{errors.issueDate.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="dueDate">Fecha de Vencimiento/Pago</Label>
-            <Controller
-              name="dueDate"
-              control={control}
-              render={({ field }) => (
-                <DatePicker value={field.value} onChange={field.onChange} placeholder="dd/mm/yyyy" />
-              )}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="voucherType">
-              Tipo de Comprobante <span className="text-destructive">*</span>
-            </Label>
-            <Select value={voucherType} onValueChange={(value) => setValue('voucherType', value)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="01">01 - Factura</SelectItem>
-                <SelectItem value="03">03 - Boleta</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="voucherStatus">
-              Estado del Comprobante <span className="text-destructive">*</span>
-            </Label>
-            <Select value={voucherStatus ?? '1'} onValueChange={(value) => setValue('voucherStatus', value)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="1">1 - Registrado</SelectItem>
-                <SelectItem value="2">2 - Anulado</SelectItem>
-                <SelectItem value="8">8 - Periodo anterior no anotado</SelectItem>
-                <SelectItem value="9">9 - Periodo anterior anotado incorrectamente</SelectItem>
-                <SelectItem value="0">0 - Cierre o anulación de serie</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="voucherSeries">
-              Serie del Comprobante <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="voucherSeries"
-              onClick={(e) => e.currentTarget.select()}
-              {...register('voucherSeries', { required: 'Serie requerida' })}
-              placeholder="F001 o B001"
-              maxLength={4}
-            />
-            {errors.voucherSeries && <p className="text-xs text-destructive">{errors.voucherSeries.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="voucherNumber">
-              Número del Comprobante <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="voucherNumber"
-              onClick={(e) => e.currentTarget.select()}
-              {...register('voucherNumber', { required: 'Número requerido' })}
-              placeholder="00000001"
-              maxLength={20}
-            />
-            {errors.voucherNumber && <p className="text-xs text-destructive">{errors.voucherNumber.message}</p>}
-          </div>
-        </div>
-      </div>
-
-      {/* Customer Section */}
-      <div className="space-y-4 rounded-lg border p-4">
-        <h3 className="text-sm font-semibold">Datos del Cliente</h3>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="space-y-2">
-            <Label htmlFor="customerDocType">
-              Tipo de Documento <span className="text-destructive">*</span>
-            </Label>
-            <Select value={customerDocType} onValueChange={(value) => setValue('customerDocType', value)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="1">1 - DNI</SelectItem>
-                <SelectItem value="6">6 - RUC</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2 md:col-span-2">
-            <Label htmlFor="customerDocNumber">
-              Número de Documento <span className="text-destructive">*</span>
-            </Label>
-            <div className="flex gap-2">
-              <Input
-                id="customerDocNumber"
-                onClick={(e) => e.currentTarget.select()}
-                {...register('customerDocNumber', { required: 'Documento requerido' })}
-                placeholder={customerDocType === '6' ? '11 dígitos (RUC)' : '8 dígitos (DNI)'}
-                maxLength={customerDocType === '6' ? 11 : 8}
-                onChange={(e) => {
-                  const value = e.target.value.replace(/\D/g, '');
-                  setValue('customerDocNumber', value);
-                }}
-              />
+    <form onSubmit={handleSubmit(onFormSubmit)} onKeyDown={submitOnShortcut} className="space-y-5">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-5 lg:grid-cols-2">
+        <div className="space-y-5">
+          <FormSection
+            title="Información del Emisor"
+            action={
               <Button
                 type="button"
-                onClick={handleLookup}
-                disabled={isLookingUp || !customerDocNumber}
-                variant="secondary"
-                className="shrink-0"
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsEditingCompanyInfo(!isEditingCompanyInfo)}
               >
-                {isLookingUp ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Consultando...
-                  </>
-                ) : (
-                  <>
-                    <Search className="mr-2 h-4 w-4" />
-                    Buscar
-                  </>
-                )}
+                {isEditingCompanyInfo ? 'Bloquear' : 'Editar'}
               </Button>
-            </div>
-            {errors.customerDocNumber && <p className="text-xs text-destructive">{errors.customerDocNumber.message}</p>}
-          </div>
-        </div>
+            }
+          >
+            <FormRow label="RUC del Emisor" htmlFor="ruc">
+              <Input id="ruc" {...register('ruc')} readOnly={!isEditingCompanyInfo} />
+            </FormRow>
+            <FormRow label="Razón Social del Emisor" htmlFor="businessName">
+              <Input id="businessName" {...register('businessName')} readOnly={!isEditingCompanyInfo} />
+            </FormRow>
+            <FormRow label="Periodo Tributario" htmlFor="period" hint="Periodo actual seleccionado">
+              <Input id="period" {...register('period')} readOnly placeholder="YYYYMM" />
+            </FormRow>
+          </FormSection>
 
-        {lookupError && (
-          <Alert variant="destructive">
-            <AlertDescription>{lookupError}</AlertDescription>
-          </Alert>
-        )}
-
-        <div className="space-y-2">
-          <Label htmlFor="customerName">
-            Apellidos y Nombres / Razón Social <span className="text-destructive">*</span>
-          </Label>
-          <Input
-            id="customerName"
-            onClick={(e) => e.currentTarget.select()}
-            {...register('customerName', { required: 'Nombre/Razón Social requerido' })}
-            placeholder="Nombre completo o razón social del cliente"
-          />
-          {errors.customerName && <p className="text-xs text-destructive">{errors.customerName.message}</p>}
-        </div>
-      </div>
-
-      {/* Amounts Section */}
-      <div className="space-y-4 rounded-lg border bg-blue-50/50 p-4">
-        <h3 className="text-sm font-semibold">Montos y Cálculos</h3>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="totalAmount">
-              Total Comprobante de Pago <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="totalAmount"
-              onClick={(e) => e.currentTarget.select()}
-              type="number"
-              step="0.01"
-              title="Ingresa un número"
-              onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-              onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-              {...register('totalAmount', { required: 'Total requerido' })}
-              placeholder="0.00"
-            />
-            {errors.totalAmount && <p className="text-xs text-destructive">{errors.totalAmount.message}</p>}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="vatPercentage">
-              IGV % <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="vatPercentage"
-              onClick={(e) => e.currentTarget.select()}
-              type="number"
-              step="1"
-              title="Ingresa un número"
-              onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-              onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-              {...register('vatPercentage', { required: 'IGV requerido' })}
-              placeholder="18"
-            />
-            {errors.vatPercentage && <p className="text-xs text-destructive">{errors.vatPercentage.message}</p>}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="taxableBase">Base Imponible Gravada</Label>
-            <Input id="taxableBase" {...register('taxableBase')} disabled className="bg-muted font-semibold" />
-            <p className="text-xs text-muted-foreground">Calculado automáticamente: Total / (1 + IGV/100)</p>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="vatAmount">Monto IGV</Label>
-            <Input id="vatAmount" {...register('vatAmount')} disabled className="bg-muted font-semibold" />
-            <p className="text-xs text-muted-foreground">Calculado automáticamente: Total - Base</p>
-          </div>
-        </div>
-
-        <Collapsible open={isAdditionalFieldsOpen} onOpenChange={setIsAdditionalFieldsOpen} className="space-y-4">
-          <CollapsibleTrigger asChild>
-            <Button variant="ghost" className="flex w-full items-center justify-between p-0 hover:bg-transparent">
-              <span className="text-sm font-semibold">Campos Adicionales</span>
-              <ChevronDown
-                className={`h-4 w-4 transition-transform duration-200 ${isAdditionalFieldsOpen ? 'rotate-180' : ''}`}
+          <FormSection title="Datos del Comprobante" className="border-t border-rule pt-4">
+            <FormRow label="Fecha de Emisión" htmlFor="issueDate" required error={errors.issueDate?.message}>
+              <Controller
+                name="issueDate"
+                control={control}
+                rules={{ required: 'Fecha requerida' }}
+                render={({ field }) => (
+                  <DatePicker
+                    value={field.value}
+                    onChange={(value) => {
+                      field.onChange(value);
+                      void trigger('issueDate');
+                    }}
+                    placeholder="dd/mm/yyyy"
+                  />
+                )}
               />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="exportValue">Valor Facturado Exportación</Label>
-                <Input
-                  id="exportValue"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('exportValue')}
-                  placeholder="0.00"
-                />
-              </div>
+            </FormRow>
+            <FormRow label="Fecha de Vencimiento/Pago" htmlFor="dueDate">
+              <Controller
+                name="dueDate"
+                control={control}
+                render={({ field }) => (
+                  <DatePicker value={field.value} onChange={field.onChange} placeholder="dd/mm/yyyy" />
+                )}
+              />
+            </FormRow>
+            <FormRow label="Tipo de Comprobante" htmlFor="voucherType" required>
+              <Select value={voucherType} onValueChange={(value) => setSelect('voucherType', value)}>
+                <SelectTrigger id="voucherType">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="01">01 - Factura</SelectItem>
+                  <SelectItem value="03">03 - Boleta</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormRow>
+            <FormRow label="Estado del Comprobante" htmlFor="voucherStatus" required>
+              <Select value={voucherStatus ?? '1'} onValueChange={(value) => setSelect('voucherStatus', value)}>
+                <SelectTrigger id="voucherStatus">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">1 - Registrado</SelectItem>
+                  <SelectItem value="2">2 - Anulado</SelectItem>
+                  <SelectItem value="8">8 - Periodo anterior no anotado</SelectItem>
+                  <SelectItem value="9">9 - Periodo anterior anotado incorrectamente</SelectItem>
+                  <SelectItem value="0">0 - Cierre o anulación de serie</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormRow>
+            <FormRow
+              label="Serie del Comprobante"
+              htmlFor="voucherSeries"
+              required
+              error={errors.voucherSeries?.message}
+            >
+              <Input
+                id="voucherSeries"
+                onClick={selectOnClick}
+                {...register('voucherSeries', { required: 'Serie requerida' })}
+                placeholder="F001 o B001"
+                maxLength={4}
+              />
+            </FormRow>
+            <FormRow
+              label="Número del Comprobante"
+              htmlFor="voucherNumber"
+              required
+              error={errors.voucherNumber?.message}
+            >
+              <Input
+                id="voucherNumber"
+                onClick={selectOnClick}
+                {...register('voucherNumber', { required: 'Número requerido' })}
+                placeholder="00000001"
+                maxLength={20}
+              />
+            </FormRow>
+          </FormSection>
+        </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="taxableBaseDiscount">Dscto BI</Label>
+        <div className="space-y-5">
+          <FormSection title="Datos del Cliente">
+            <FormRow label="Tipo de Documento" htmlFor="customerDocType" required>
+              <Select value={customerDocType} onValueChange={(value) => setSelect('customerDocType', value)}>
+                <SelectTrigger id="customerDocType">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">1 - DNI</SelectItem>
+                  <SelectItem value="6">6 - RUC</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormRow>
+            <FormRow
+              label="Número de Documento"
+              htmlFor="customerDocNumber"
+              required
+              error={errors.customerDocNumber?.message}
+            >
+              <div className="flex gap-2">
                 <Input
-                  id="taxableBaseDiscount"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('taxableBaseDiscount')}
-                  placeholder="0.00"
+                  id="customerDocNumber"
+                  onClick={selectOnClick}
+                  {...docNumberField}
+                  placeholder={customerDocType === '6' ? '11 dígitos (RUC)' : '8 dígitos (DNI)'}
+                  maxLength={customerDocType === '6' ? 11 : 8}
+                  onChange={(e) => {
+                    e.target.value = e.target.value.replace(/\D/g, '');
+                    return docNumberField.onChange(e);
+                  }}
                 />
+                <Button
+                  type="button"
+                  onClick={handleLookup}
+                  disabled={isLookingUp || !customerDocNumber}
+                  variant="secondary"
+                  className="shrink-0"
+                >
+                  {isLookingUp ? (
+                    <>
+                      <Loader2 className="animate-spin" />
+                      Consultando...
+                    </>
+                  ) : (
+                    <>
+                      <Search />
+                      Buscar
+                    </>
+                  )}
+                </Button>
               </div>
+            </FormRow>
+            {lookupError && (
+              <Alert variant="destructive" className="py-2">
+                <AlertDescription className="text-xs">{lookupError}</AlertDescription>
+              </Alert>
+            )}
+            <FormRow
+              label="Apellidos y Nombres / Razón Social"
+              htmlFor="customerName"
+              required
+              error={errors.customerName?.message}
+            >
+              <Input
+                id="customerName"
+                onClick={selectOnClick}
+                {...register('customerName', { required: 'Nombre/Razón Social requerido' })}
+                placeholder="Nombre completo o razón social del cliente"
+              />
+            </FormRow>
+          </FormSection>
 
-              <div className="space-y-2">
-                <Label htmlFor="vatDiscount">Dscto IGV/IPM</Label>
-                <Input
-                  id="vatDiscount"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('vatDiscount')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="exemptAmount">Mto Exonerado</Label>
-                <Input
-                  id="exemptAmount"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('exemptAmount')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="unaffectedAmount">Mto Inafecto</Label>
-                <Input
-                  id="unaffectedAmount"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('unaffectedAmount')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="selectiveConsumptionTax">ISC</Label>
-                <Input
-                  id="selectiveConsumptionTax"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('selectiveConsumptionTax')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="riceVatBase">BI Grav IVAP</Label>
-                <Input
-                  id="riceVatBase"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('riceVatBase')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="riceVat">IVAP</Label>
-                <Input
-                  id="riceVat"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('riceVat')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="plasticBagTax">ICBPER</Label>
-                <Input
-                  id="plasticBagTax"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('plasticBagTax')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="otherTaxes">Otros Tributos</Label>
-                <Input
-                  id="otherTaxes"
-                  type="number"
-                  step="0.01"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('otherTaxes')}
-                  placeholder="0.00"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="currency">Moneda</Label>
-                <Input
-                  id="currency"
-                  onClick={(e) => e.currentTarget.select()}
-                  {...register('currency')}
-                  placeholder="PEN"
-                  maxLength={3}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="exchangeRate">Tipo de Cambio</Label>
-                <Input
-                  id="exchangeRate"
-                  type="number"
-                  step="0.001"
-                  title="Ingresa un número"
-                  onClick={(e) => e.currentTarget.select()}
-                  onInvalid={(e) => (e.target as HTMLInputElement).setCustomValidity('Ingresa un número válido')}
-                  onInput={(e) => (e.target as HTMLInputElement).setCustomValidity('')}
-                  {...register('exchangeRate')}
-                  placeholder="1.000"
-                />
-              </div>
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-
-        <Alert className="bg-muted/50 border-muted-foreground/20">
-          <AlertDescription className="text-xs text-muted-foreground">
-            💡 <strong>Tip:</strong> Puedes añadir o editar campos adicionales directamente en la tabla después de crear
-            el registro.
-          </AlertDescription>
-        </Alert>
+          <FormSection title="Montos y Cálculos" className="border-t border-rule pt-4">
+            <FormRow
+              label="Total Comprobante de Pago"
+              htmlFor="totalAmount"
+              required
+              error={errors.totalAmount?.message}
+            >
+              <NumberInput
+                id="totalAmount"
+                {...register('totalAmount', { required: 'Total requerido' })}
+                placeholder="0.00"
+              />
+            </FormRow>
+            <FormRow label="IGV %" htmlFor="vatPercentage" required error={errors.vatPercentage?.message}>
+              <NumberInput
+                id="vatPercentage"
+                step="1"
+                {...register('vatPercentage', { required: 'IGV requerido' })}
+                placeholder="18"
+              />
+            </FormRow>
+            <FormRow
+              label="Base Imponible Gravada"
+              htmlFor="taxableBase"
+              hint="Calculado automáticamente: Total / (1 + IGV/100)"
+            >
+              <Input id="taxableBase" {...register('taxableBase')} readOnly />
+            </FormRow>
+            <FormRow label="Monto IGV" htmlFor="vatAmount" hint="Calculado automáticamente: Total - Base">
+              <Input id="vatAmount" {...register('vatAmount')} readOnly />
+            </FormRow>
+          </FormSection>
+        </div>
       </div>
 
-      {/* Form Actions */}
-      <div className="flex gap-3 pt-4">
-        <Button type="submit" disabled={isSubmitting} className="flex-1">
-          {isSubmitting ? (
-            <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Guardando...
-            </>
-          ) : (
-            'Guardar Registro'
+      <div className="border-t border-rule pt-3">
+        <AdditionalFields count={ADDITIONAL_FIELDS.length + 2}>
+          {ADDITIONAL_FIELDS.map(({ name, label }) => (
+            <StackedField key={name} label={label} htmlFor={name}>
+              <NumberInput id={name} {...register(name)} placeholder="0.00" />
+            </StackedField>
+          ))}
+          <StackedField label="Moneda" htmlFor="currency">
+            <Input id="currency" onClick={selectOnClick} {...register('currency')} placeholder="PEN" maxLength={3} />
+          </StackedField>
+          <StackedField label="Tipo de Cambio" htmlFor="exchangeRate">
+            <NumberInput id="exchangeRate" step="0.001" {...register('exchangeRate')} placeholder="1.000" />
+          </StackedField>
+        </AdditionalFields>
+      </div>
+
+      <div className="flex items-center gap-2 rounded-ctl bg-muted px-3 py-2 text-xs text-muted-foreground">
+        <Info className="h-3.5 w-3.5 shrink-0" />
+        <p>
+          <strong className="font-semibold">Tip:</strong> Puedes añadir o editar campos adicionales directamente en la
+          tabla después de crear el registro.
+        </p>
+      </div>
+
+      <div
+        className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex items-center justify-between gap-3 border-t bg-popover px-5
+          py-3"
+      >
+        <span className="text-xs text-faint">{formatShortcut('↵')} guarda · Esc cancela</span>
+        <div className="flex gap-2">
+          {onCancel && (
+            <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
+              Cancelar
+            </Button>
           )}
-        </Button>
-        {onCancel && (
-          <Button type="button" variant="outline" onClick={onCancel} disabled={isSubmitting}>
-            Cancelar
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? (
+              <>
+                <Loader2 className="animate-spin" />
+                Guardando...
+              </>
+            ) : (
+              'Guardar Registro'
+            )}
           </Button>
-        )}
+        </div>
       </div>
     </form>
   );

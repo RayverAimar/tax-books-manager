@@ -1,15 +1,23 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Building, Key, ChevronLeft, Save, Search, CheckCircle, X } from 'lucide-react';
+import { Building2, ChevronLeft, KeyRound, Loader2, Search } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
 import { Input } from '@/shared/components/ui/input';
+import { SecretInput } from '@/shared/components/ui/secret-input';
 import { Label } from '@/shared/components/ui/label';
-import { Alert, AlertDescription } from '@/shared/components/ui/alert';
 import { useCompany } from '@/core/presentation/contexts/company.context';
-import { SettingsRepository } from '@/core/infrastructure/repositories/settings.repository';
-import { ApiPeruService } from '@/core/services/api-peru.service';
+import { RepositoryFactory } from '@/core/infrastructure/repositories/repository.factory';
+import { API_PERU_FAILURE_MESSAGES, ApiPeruService } from '@/core/services/api-peru.service';
+import { ApiKeyStatus } from '@/shared/components/common/forms/ApiKeyStatus';
+import { useApiKeyVerification } from '@/shared/components/common/forms/useApiKeyVerification';
 import { showSuccess, showError } from '@/shared/lib/utils/toast';
 import type { CreateCompanyDto } from '@/core/domain/entities/company.entity';
+import { FormRow } from './FormRow';
+import { InfoNote } from './InfoNote';
+import { StepDots } from './StepDots';
+import { SuccessState } from './SuccessState';
+
+const VERIFIED_PAUSE_MS = 700;
 
 interface AddCompanyFlowProps {
   onComplete: () => void;
@@ -21,7 +29,6 @@ interface FlowState {
   hasApiKey: boolean;
   checkingApiKey: boolean;
   apiKey: string;
-  savingApiKey: boolean;
   ruc: string;
   businessName: string;
   isLoadingRuc: boolean;
@@ -29,12 +36,6 @@ interface FlowState {
   showSuccess: boolean;
 }
 
-/**
- * Add Company Flow Component
- * 2-step flow to add a new company:
- * 1. API Key (optional, only if not set)
- * 2. RUC + Business Name (with autocomplete)
- */
 export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCancel }) => {
   const { createCompany } = useCompany();
   const [state, setState] = useState<FlowState>({
@@ -42,7 +43,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
     hasApiKey: false,
     checkingApiKey: true,
     apiKey: '',
-    savingApiKey: false,
     ruc: '',
     businessName: '',
     isLoadingRuc: false,
@@ -50,18 +50,16 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
     showSuccess: false
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const verification = useApiKeyVerification();
+  const savingApiKey = verification.state.status === 'verifying';
 
-  /**
-   * Check if API key exists in database
-   */
   useEffect(() => {
     const checkApiKey = async () => {
       try {
-        const settingsRepo = new SettingsRepository();
+        const settingsRepo = RepositoryFactory.getSettingsRepository();
         const apiKey = await settingsRepo.getApiKey();
 
         if (apiKey) {
-          // Has API key, skip to step 2 (RUC registration)
           setState((prev) => ({
             ...prev,
             hasApiKey: true,
@@ -69,7 +67,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
             step: 2
           }));
         } else {
-          // No API key, start at step 1
           setState((prev) => ({
             ...prev,
             hasApiKey: false,
@@ -78,7 +75,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
           }));
         }
       } catch {
-        // If error, assume no API key and show step 1
         setState((prev) => ({
           ...prev,
           hasApiKey: false,
@@ -91,44 +87,23 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
     checkApiKey();
   }, []);
 
-  /**
-   * Save API key and proceed to step 2
-   */
   const handleSaveApiKey = async () => {
     if (!state.apiKey.trim()) {
       setErrors({ apiKey: 'Por favor ingrese una API Key válida' });
       return;
     }
 
-    try {
-      setState((prev) => ({ ...prev, savingApiKey: true }));
-      const settingsRepo = new SettingsRepository();
-      await settingsRepo.setApiKey(state.apiKey.trim());
+    const saved = await verification.saveIfValid(state.apiKey);
+    if (!saved) return;
 
-      showSuccess('API Key guardada correctamente');
-
-      setState((prev) => ({
-        ...prev,
-        savingApiKey: false,
-        hasApiKey: true,
-        step: 2
-      }));
-    } catch {
-      showError('Error al guardar la API Key');
-      setState((prev) => ({ ...prev, savingApiKey: false }));
-    }
+    showSuccess('API Key verificada y guardada');
+    window.setTimeout(() => setState((prev) => ({ ...prev, hasApiKey: true, step: 2 })), VERIFIED_PAUSE_MS);
   };
 
-  /**
-   * Skip API key step and go to company registration
-   */
   const handleSkipApiKey = () => {
     setState((prev) => ({ ...prev, step: 2 }));
   };
 
-  /**
-   * Lookup RUC using PeruAPI
-   */
   const handleLookupRuc = useCallback(async () => {
     if (!/^\d{11}$/.test(state.ruc)) {
       setErrors({ ruc: 'El RUC debe tener exactamente 11 dígitos' });
@@ -139,12 +114,11 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
       setState((prev) => ({ ...prev, isLoadingRuc: true }));
       setErrors({});
 
-      // Get API key from database
-      const settingsRepo = new SettingsRepository();
+      const settingsRepo = RepositoryFactory.getSettingsRepository();
       const apiKey = await settingsRepo.getApiKey();
 
       if (!apiKey) {
-        showError('No se ha configurado una API Key');
+        setErrors({ ruc: 'No se ha configurado una API Key' });
         setState((prev) => ({ ...prev, isLoadingRuc: false }));
         return;
       }
@@ -156,16 +130,18 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
         businessName: result.razon_social,
         isLoadingRuc: false
       }));
-      showSuccess('Razón social encontrada');
-    } catch {
+    } catch (error) {
       setState((prev) => ({ ...prev, isLoadingRuc: false }));
-      showError('Error al buscar el RUC. Por favor, ingrese la razón social manualmente.');
+      const reason = ApiPeruService.classifyError(error);
+      if (reason === 'invalid-key') {
+        RepositoryFactory.getSettingsRepository()
+          .clearApiKeyVerified()
+          .catch(() => undefined);
+      }
+      setErrors({ ruc: `${API_PERU_FAILURE_MESSAGES[reason]} Ingresa la razón social manualmente.` });
     }
   }, [state.ruc]);
 
-  /**
-   * Validate company form
-   */
   const validateCompanyForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
@@ -185,9 +161,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
     return Object.keys(newErrors).length === 0;
   };
 
-  /**
-   * Handle company registration
-   */
   const handleRegisterCompany = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -205,7 +178,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
 
       await createCompany(companyData.ruc, companyData.businessName);
 
-      // Show success
       setState((prev) => ({
         ...prev,
         isRegistering: false,
@@ -214,7 +186,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
 
       showSuccess('Empresa registrada correctamente');
 
-      // Complete after animation
       setTimeout(() => {
         onComplete();
       }, 2000);
@@ -223,7 +194,6 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
 
       const errorMessage = error instanceof Error ? error.message : String(error);
 
-      // Handle duplicate RUC error
       if (
         errorMessage.includes('UNIQUE constraint failed') ||
         errorMessage.includes('already exists') ||
@@ -237,173 +207,154 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
     }
   };
 
-  // Loading state while checking API key
+  const fade = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1 },
+    exit: { opacity: 0 },
+    transition: { duration: 0.12 }
+  };
+
   if (state.checkingApiKey) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <div className="text-center">
-          <div
-            className={
-              'mx-auto mb-4 h-8 w-8 animate-spin rounded-full ' + 'border-4 border-primary border-t-transparent'
-            }
-          />
-          <p className="text-sm text-muted-foreground">Verificando configuración...</p>
-        </div>
+      <div className="flex min-h-[200px] items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Verificando configuración...
       </div>
     );
   }
 
-  return (
-    <div className="relative min-h-[500px]">
-      <AnimatePresence mode="wait">
-        {/* Step 1: API Key (optional) */}
-        {state.step === 1 && !state.showSuccess && (
-          <motion.div
-            key="api-key"
-            initial={{ opacity: 0, x: 100 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -100 }}
-            transition={{ duration: 0.3 }}
-            className="p-6"
-          >
-            {/* Header */}
-            <div className="text-center mb-6">
-              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                <Key className="h-8 w-8 text-primary" />
-              </div>
-              <h2 className="text-2xl font-bold">API Key de SUNAT (Opcional)</h2>
-              <p className="text-muted-foreground mt-2">Configura tu API Key para autocompletar datos de RUC</p>
-            </div>
+  const rucIsValid = /^\d{11}$/.test(state.ruc);
+  const busy = state.isRegistering || state.isLoadingRuc;
 
-            {/* Form */}
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="apiKey">API Key de PeruAPI.com</Label>
-                <Input
+  return (
+    <div className="p-5">
+      <AnimatePresence mode="wait" initial={false}>
+        {state.step === 1 && !state.showSuccess && (
+          <motion.div key="api-key" {...fade}>
+            <header className="mb-4 pr-6">
+              <KeyRound className="mb-3 h-4 w-4 text-primary" />
+              <h2 className="text-base font-semibold">API Key de SUNAT (Opcional)</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Configura tu API Key para autocompletar datos de RUC
+              </p>
+            </header>
+
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="apiKey" className="text-sm font-normal">
+                  API Key de PeruAPI.com
+                </Label>
+                <SecretInput
                   id="apiKey"
-                  type="text"
                   placeholder="Ingrese su API Key"
                   value={state.apiKey}
                   onChange={(e) => {
                     setState((prev) => ({ ...prev, apiKey: e.target.value }));
                     if (errors.apiKey) setErrors({});
+                    verification.reset();
                   }}
-                  disabled={state.savingApiKey}
-                  className={errors.apiKey ? 'border-destructive' : ''}
+                  disabled={savingApiKey}
+                  aria-invalid={!!errors.apiKey}
+                  autoFocus
                 />
-                {errors.apiKey && <p className="text-sm text-destructive">{errors.apiKey}</p>}
-                <p className="text-xs text-muted-foreground">
-                  Obtenga su API Key en{' '}
-                  <a
-                    href="https://peruapi.com"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-primary hover:underline"
-                  >
-                    https://peruapi.com
-                  </a>
-                </p>
+                <ApiKeyStatus state={verification.state} />
+                {errors.apiKey ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {errors.apiKey}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Obtenga su API Key en{' '}
+                    <a
+                      href="https://peruapi.com"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cursor-pointer text-primary transition-colors duration-100 hover:underline"
+                    >
+                      https://peruapi.com
+                    </a>
+                  </p>
+                )}
               </div>
 
-              <Alert className="bg-blue-50 dark:bg-blue-950/20">
-                <Key className="h-4 w-4 text-blue-600" />
-                <AlertDescription className="text-xs">
-                  <strong>Nota:</strong> La API Key permite buscar automáticamente la razón social de empresas. Este
-                  paso es opcional y puedes omitirlo.
-                </AlertDescription>
-              </Alert>
+              <InfoNote>
+                <strong className="font-semibold text-foreground">Nota:</strong> La API Key permite buscar
+                automáticamente la razón social de empresas. Este paso es opcional y puedes omitirlo.
+              </InfoNote>
             </div>
 
-            {/* Actions */}
-            <div className="flex justify-between mt-6 gap-3">
+            <div className="mt-5 flex items-center justify-between gap-3">
               <Button type="button" variant="outline" onClick={onCancel}>
-                <X className="mr-2 h-4 w-4" />
                 Cancelar
               </Button>
+              <StepDots count={2} current={1} />
               <div className="flex gap-2">
                 <Button type="button" variant="ghost" onClick={handleSkipApiKey}>
                   Omitir
                 </Button>
-                <Button onClick={handleSaveApiKey} disabled={state.savingApiKey || !state.apiKey.trim()}>
-                  {state.savingApiKey ? 'Guardando...' : 'Guardar y Continuar'}
+                <Button onClick={handleSaveApiKey} disabled={savingApiKey || !state.apiKey.trim()}>
+                  {savingApiKey ? 'Verificando…' : 'Verificar y Continuar'}
                 </Button>
               </div>
             </div>
           </motion.div>
         )}
 
-        {/* Step 2: Company Registration */}
         {state.step === 2 && !state.showSuccess && (
-          <motion.div
-            key="company"
-            initial={{ opacity: 0, x: 100 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -100 }}
-            transition={{ duration: 0.3 }}
-            className="p-6"
-          >
-            {/* Header */}
-            <div className="text-center mb-6">
-              <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                <Building className="h-8 w-8 text-primary" />
-              </div>
-              <h2 className="text-2xl font-bold">Registra tu Empresa</h2>
-              <p className="text-muted-foreground mt-2">Ingresa los datos de tu empresa para comenzar</p>
-            </div>
+          <motion.div key="company" {...fade}>
+            <header className="mb-4 pr-6">
+              <Building2 className="mb-3 h-4 w-4 text-primary" />
+              <h2 className="text-base font-semibold">Registra tu Empresa</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">Ingresa los datos de tu empresa para comenzar</p>
+            </header>
 
-            {/* Form */}
-            <form onSubmit={handleRegisterCompany} className="space-y-4">
-              {/* RUC Field */}
-              <div className="space-y-2">
-                <Label htmlFor="ruc">
-                  RUC <span className="text-destructive">*</span>
-                </Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="ruc"
-                    type="text"
-                    placeholder="12345678901"
-                    value={state.ruc}
-                    onChange={(e) => {
-                      setState((prev) => ({ ...prev, ruc: e.target.value }));
-                      if (errors.ruc) {
-                        const { ruc: _ruc, ...rest } = errors;
-                        setErrors(rest);
-                      }
-                    }}
-                    maxLength={11}
-                    disabled={state.isRegistering || state.isLoadingRuc}
-                    className={errors.ruc ? 'border-destructive' : ''}
-                    autoFocus
-                  />
-                  {state.hasApiKey && (
+            <form onSubmit={handleRegisterCompany} className="space-y-3">
+              <FormRow
+                label="RUC"
+                htmlFor="ruc"
+                required
+                error={errors.ruc}
+                status={state.isLoadingRuc ? 'Consultando SUNAT…' : undefined}
+                action={
+                  state.hasApiKey && (
                     <Button
                       type="button"
                       variant="outline"
+                      size="icon"
                       onClick={handleLookupRuc}
-                      disabled={state.isLoadingRuc || state.isRegistering || !/^\d{11}$/.test(state.ruc)}
+                      disabled={busy || !rucIsValid}
+                      title="Buscar razón social en SUNAT"
+                      aria-label="Buscar razón social en SUNAT"
                     >
                       {state.isLoadingRuc ? (
-                        <div
-                          className={
-                            'h-4 w-4 animate-spin rounded-full ' + 'border-2 border-primary border-t-transparent'
-                          }
-                        />
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
                       ) : (
-                        <Search className="h-4 w-4" />
+                        <Search className="h-3.5 w-3.5" />
                       )}
                     </Button>
-                  )}
-                </div>
-                {errors.ruc && <p className="text-sm text-destructive">{errors.ruc}</p>}
-                <p className="text-xs text-muted-foreground">El RUC debe tener 11 dígitos</p>
-              </div>
+                  )
+                }
+              >
+                <Input
+                  id="ruc"
+                  type="text"
+                  placeholder="12345678901"
+                  value={state.ruc}
+                  onChange={(e) => {
+                    setState((prev) => ({ ...prev, ruc: e.target.value }));
+                    if (errors.ruc) {
+                      const { ruc: _ruc, ...rest } = errors;
+                      setErrors(rest);
+                    }
+                  }}
+                  maxLength={11}
+                  disabled={busy}
+                  aria-invalid={!!errors.ruc}
+                  autoFocus
+                />
+              </FormRow>
 
-              {/* Business Name Field */}
-              <div className="space-y-2">
-                <Label htmlFor="businessName">
-                  Razón Social <span className="text-destructive">*</span>
-                </Label>
+              <FormRow label="Razón Social" htmlFor="businessName" required error={errors.businessName}>
                 <Input
                   id="businessName"
                   type="text"
@@ -413,115 +364,47 @@ export const AddCompanyFlow: React.FC<AddCompanyFlowProps> = ({ onComplete, onCa
                     setState((prev) => ({ ...prev, businessName: e.target.value }));
                     if (errors.businessName) setErrors({});
                   }}
-                  disabled={state.isRegistering || state.isLoadingRuc}
-                  className={errors.businessName ? 'border-destructive' : ''}
+                  disabled={busy}
+                  aria-invalid={!!errors.businessName}
                 />
-                {errors.businessName && <p className="text-sm text-destructive">{errors.businessName}</p>}
-              </div>
+              </FormRow>
 
-              <Alert className="bg-blue-50 dark:bg-blue-950/20">
-                <Building className="h-4 w-4 text-blue-600" />
-                <AlertDescription className="text-xs">
-                  Esta información se utilizará en todos tus registros contables. Asegúrate de que sea correcta.
-                </AlertDescription>
-              </Alert>
+              <InfoNote>
+                Esta información se utilizará en todos tus registros contables. Asegúrate de que sea correcta.
+              </InfoNote>
 
-              {/* Actions */}
-              <div className="flex justify-between pt-2">
+              <div className="flex items-center justify-between gap-3 pt-2">
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => {
                     if (state.hasApiKey) {
-                      // If we skipped API key or it was already set, cancel
                       onCancel();
                     } else {
-                      // Go back to API key step
                       setState((prev) => ({ ...prev, step: 1 }));
                     }
                   }}
-                  disabled={state.isRegistering}
+                  disabled={busy}
                 >
-                  <ChevronLeft className="mr-2 h-4 w-4" />
+                  <ChevronLeft className="mr-1 h-3.5 w-3.5" />
                   {state.hasApiKey ? 'Cancelar' : 'Atrás'}
                 </Button>
-                <Button type="submit" disabled={state.isRegistering}>
-                  {state.isRegistering ? (
-                    <>
-                      <div
-                        className={
-                          'mr-2 h-4 w-4 animate-spin rounded-full ' +
-                          'border-2 border-primary-foreground border-t-transparent'
-                        }
-                      />
-                      Registrando...
-                    </>
-                  ) : (
-                    <>
-                      <Save className="mr-2 h-4 w-4" />
-                      Registrar Empresa
-                    </>
-                  )}
+                {!state.hasApiKey && <StepDots count={2} current={2} />}
+                <Button type="submit" disabled={busy}>
+                  {state.isRegistering && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+                  {state.isRegistering ? 'Registrando...' : 'Registrar Empresa'}
                 </Button>
               </div>
             </form>
           </motion.div>
         )}
 
-        {/* Success Animation */}
         {state.showSuccess && (
-          <motion.div
-            key="success"
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.1 }}
-            transition={{ duration: 0.5 }}
-            className="flex min-h-[500px] items-center justify-center"
-          >
-            <div className="text-center">
-              <motion.div
-                initial={{ scale: 0 }}
-                animate={{ scale: 1 }}
-                transition={{
-                  delay: 0.2,
-                  type: 'spring',
-                  stiffness: 200,
-                  damping: 20
-                }}
-                className="mx-auto mb-6 flex h-24 w-24 items-center justify-center rounded-full bg-green-100"
-              >
-                <CheckCircle className="h-12 w-12 text-green-600" />
-              </motion.div>
-              <h2 className="mb-2 text-2xl font-bold">¡Empresa Registrada!</h2>
-              <p className="text-muted-foreground">Redirigiendo al panel principal...</p>
-            </div>
+          <motion.div key="success" {...fade} className="flex min-h-[180px] items-center justify-center">
+            <SuccessState title="¡Empresa Registrada!" description="Redirigiendo al panel principal..." />
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Progress Indicator - only show when not success */}
-      {!state.showSuccess && !state.hasApiKey && (
-        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 space-x-2">
-          {[1, 2].map((step) => (
-            <div
-              key={step}
-              className={cn(
-                'h-2 w-2 rounded-full transition-all duration-300',
-                state.step === step
-                  ? 'w-8 bg-primary'
-                  : state.step > step
-                    ? 'bg-primary/60'
-                    : 'bg-gray-300 dark:bg-gray-600'
-              )}
-            />
-          ))}
-        </div>
-      )}
     </div>
   );
 };
-
-// Helper function for class names
-function cn(...classes: (string | boolean | undefined)[]) {
-  return classes.filter(Boolean).join(' ');
-}

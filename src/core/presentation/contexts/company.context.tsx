@@ -11,9 +11,6 @@ import {
 } from '@/shared/lib/storage/local-storage';
 import { resetInvoiceIdCounter } from '@/shared/lib/utils/invoice';
 
-/**
- * Company context state
- */
 interface CompanyContextState {
   company: Company | null;
   companies: Company[];
@@ -25,22 +22,12 @@ interface CompanyContextState {
   updateCompany: (companyId: number, businessName: string) => Promise<Company>;
 }
 
-/**
- * Company context
- */
 const CompanyContext = createContext<CompanyContextState | undefined>(undefined);
 
-/**
- * Company Provider Props
- */
 interface CompanyProviderProps {
   children: React.ReactNode;
 }
 
-/**
- * Company Provider Component
- * Provides global company state management
- */
 export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) => {
   const [company, setCompany] = useState<Company | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -48,9 +35,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
   const [error, setError] = useState<string | null>(null);
   const [repository, setRepository] = useState<CompanyRepository | null>(null);
 
-  /**
-   * Initializes the database and repository
-   */
   useEffect(() => {
     let cancelled = false;
 
@@ -61,47 +45,37 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
           setError(null);
         }
 
-        // Initialize database
         const db = DatabaseService.getInstance();
         await db.initialize();
 
-        // Get repository
         const repo = RepositoryFactory.getCompanyRepository();
 
-        // SECURITY: Check if component is still mounted before updating state
+        // SECURITY: skip state updates if the component unmounted
         if (cancelled) return;
 
         setRepository(repo);
 
-        // Load all companies
         const allCompanies = await repo.getAll();
 
-        // Get active company from localStorage (NO database fallback)
+        // Active company comes from localStorage only (no database fallback)
         const activeCompanyIdValue = getActiveCompanyId();
         let activeCompany: Company | null = null;
 
         if (activeCompanyIdValue) {
-          // Active company is saved in localStorage, try to load it
           try {
             activeCompany = await repo.getById(activeCompanyIdValue);
           } catch {
-            // Clear invalid active company from localStorage
             removeStorageValue(StorageKeys.ACTIVE_COMPANY_ID);
-            // Fall through to auto-selection logic below
           }
         }
 
-        // If no active company loaded yet, handle auto-selection
         if (!activeCompany) {
           if (allCompanies.length === 1) {
-            // Only one company exists - auto-select and save to localStorage
             activeCompany = allCompanies[0];
             setActiveCompanyId(activeCompany.id);
           } else if (allCompanies.length > 1) {
-            // Multiple companies - leave null, UI will show company selection page
             activeCompany = null;
           } else {
-            // No companies - onboarding flow
             activeCompany = null;
           }
         }
@@ -123,15 +97,11 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
 
     initializeDatabase();
 
-    // Cleanup function to prevent state updates after unmount
     return () => {
       cancelled = true;
     };
   }, []);
 
-  /**
-   * Switches to a different company
-   */
   const switchCompany = useCallback(
     async (companyId: number) => {
       if (!repository) return;
@@ -151,9 +121,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
     [repository]
   );
 
-  /**
-   * Refreshes the companies list
-   */
   const refreshCompanies = useCallback(async () => {
     if (!repository) return;
 
@@ -166,9 +133,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
     }
   }, [repository]);
 
-  /**
-   * Creates a new company
-   */
   const createCompany = useCallback(
     async (ruc: string, businessName: string): Promise<Company> => {
       if (!repository) {
@@ -179,10 +143,8 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
         setError(null);
         const newCompany = await repository.create({ ruc, businessName });
 
-        // Refresh companies list
         await refreshCompanies();
 
-        // Set as active company and save to localStorage
         setCompany(newCompany);
         setActiveCompanyId(newCompany.id);
 
@@ -196,9 +158,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
     [repository, refreshCompanies]
   );
 
-  /**
-   * Updates an existing company
-   */
   const updateCompany = useCallback(
     async (companyId: number, businessName: string): Promise<Company> => {
       if (!repository) {
@@ -209,10 +168,8 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
         setError(null);
         const updatedCompany = await repository.update(companyId, businessName);
 
-        // Refresh companies list
         await refreshCompanies();
 
-        // Update current company if it's the one being updated
         if (company?.id === companyId) {
           setCompany(updatedCompany);
         }
@@ -227,9 +184,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
     [repository, refreshCompanies, company]
   );
 
-  /**
-   * Memoized context value
-   */
   const contextValue = useMemo(
     () => ({
       company,
@@ -247,9 +201,6 @@ export const CompanyProvider: React.FC<CompanyProviderProps> = ({ children }) =>
   return <CompanyContext.Provider value={contextValue}>{children}</CompanyContext.Provider>;
 };
 
-/**
- * Hook to use company context
- */
 export const useCompany = (): CompanyContextState => {
   const context = useContext(CompanyContext);
   if (!context) {
@@ -258,9 +209,6 @@ export const useCompany = (): CompanyContextState => {
   return context;
 };
 
-/**
- * Hook to get active company (throws if no company)
- */
 export const useActiveCompany = (): Company => {
   const { company } = useCompany();
   if (!company) {
@@ -269,9 +217,6 @@ export const useActiveCompany = (): Company => {
   return company;
 };
 
-/**
- * Hook to check if has any company
- */
 export const useHasCompany = (): boolean => {
   const { company, companies } = useCompany();
   return Boolean(company) || companies.length > 0;

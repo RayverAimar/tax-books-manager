@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, FileText } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -9,12 +9,9 @@ import {
   DialogTitle
 } from '@/shared/components/ui/dialog';
 import { Button } from '@/shared/components/ui/button';
-import { Alert, AlertDescription } from '@/shared/components/ui/alert';
+import { formatCount } from '@/shared/components/shell/format';
 import type { InvoiceType } from '@/shared/types/invoice.types';
 
-/**
- * Import Confirmation Dialog Props
- */
 interface ImportConfirmationDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -24,10 +21,6 @@ interface ImportConfirmationDialogProps {
   type: InvoiceType;
 }
 
-/**
- * Import Confirmation Dialog Component
- * Asks user whether to replace or append imported data
- */
 export const ImportConfirmationDialog: React.FC<ImportConfirmationDialogProps> = ({
   isOpen,
   onClose,
@@ -53,66 +46,61 @@ export const ImportConfirmationDialog: React.FC<ImportConfirmationDialogProps> =
     }
   };
 
+  const plural = (n: number) => (n !== 1 ? 's' : '');
+
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleAction('cancel')}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5" />
-            Confirmar Importación
-          </DialogTitle>
+          <DialogTitle>Confirmar Importación</DialogTitle>
           <DialogDescription>
-            Se han encontrado {existingCount} registro{existingCount !== 1 ? 's' : ''} existente
-            {existingCount !== 1 ? 's' : ''} en el periodo actual
+            Se han encontrado {formatCount(existingCount)} registro{plural(existingCount)} existente
+            {plural(existingCount)} en el periodo actual
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
-          {/* Summary */}
-          <div className="rounded-lg border bg-muted/50 p-4 space-y-2">
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Registros existentes:</span>
-              <span className="font-semibold">{existingCount.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">Nuevos registros a importar:</span>
-              <span className="font-semibold">{newCount.toLocaleString()}</span>
-            </div>
-            <div className="border-t pt-2 flex justify-between text-sm font-bold">
-              <span>Total después de reemplazar:</span>
-              <span>{newCount.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between text-sm font-bold">
-              <span>Total después de agregar:</span>
-              <span>{(existingCount + newCount).toLocaleString()}</span>
-            </div>
+        <div className="space-y-1.5 rounded-ctl bg-muted p-3 text-sm">
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Registros existentes:</span>
+            <span>{formatCount(existingCount)}</span>
           </div>
-
-          {/* Warning */}
-          {existingCount > 0 && (
-            <Alert variant="destructive">
-              <AlertTriangle className="h-4 w-4" />
-              <AlertDescription className="text-xs">
-                <strong>Reemplazar</strong> eliminará todos los {existingCount} registro
-                {existingCount !== 1 ? 's' : ''} existente{existingCount !== 1 ? 's' : ''} de {typeName} y los
-                reemplazará con los {newCount} nuevo{newCount !== 1 ? 's' : ''} importado
-                {newCount !== 1 ? 's' : ''}. Esta acción no se puede deshacer.
-              </AlertDescription>
-            </Alert>
-          )}
-
-          <p className="text-sm text-muted-foreground">¿Qué deseas hacer?</p>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Nuevos registros a importar:</span>
+            <span>{formatCount(newCount)}</span>
+          </div>
+          <div className="mt-2 flex justify-between border-t border-border pt-2 font-semibold">
+            <span className="font-normal text-muted-foreground">Total después de reemplazar:</span>
+            <span>{formatCount(newCount)}</span>
+          </div>
+          <div className="flex justify-between font-semibold">
+            <span className="font-normal text-muted-foreground">Total después de agregar:</span>
+            <span>{formatCount(existingCount + newCount)}</span>
+          </div>
         </div>
 
-        <DialogFooter className="flex-col gap-2 sm:flex-row">
-          <Button variant="outline" onClick={() => handleAction('cancel')} className="w-full sm:w-auto">
+        {existingCount > 0 && (
+          <div className="flex gap-2 rounded-ctl bg-neg-bg p-3 text-xs text-destructive">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <p>
+              <strong>Reemplazar</strong> eliminará todos los {formatCount(existingCount)} registro
+              {plural(existingCount)} existente{plural(existingCount)} de {typeName} y los reemplazará con los{' '}
+              {formatCount(newCount)} nuevo{plural(newCount)} importado{plural(newCount)}. Esta acción no se puede
+              deshacer.
+            </p>
+          </div>
+        )}
+
+        <p className="text-sm text-muted-foreground">¿Qué deseas hacer?</p>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => handleAction('cancel')}>
             Cancelar
           </Button>
-          <Button variant="secondary" onClick={() => handleAction('append')} className="w-full sm:w-auto">
-            Agregar {newCount} Registros
+          <Button variant="outline" onClick={() => handleAction('append')}>
+            Agregar a los existentes
           </Button>
-          <Button variant="destructive" onClick={() => handleAction('replace')} className="w-full sm:w-auto">
-            Reemplazar Todo ({newCount} Registros)
+          <Button variant="destructive" onClick={() => handleAction('replace')}>
+            Reemplazar todo
           </Button>
         </DialogFooter>
       </DialogContent>

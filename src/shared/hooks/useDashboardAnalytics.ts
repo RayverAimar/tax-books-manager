@@ -13,35 +13,27 @@ import { RepositoryFactory } from '@/core/infrastructure/repositories/repository
 import { useCompany } from '@/core/presentation/contexts/company.context';
 
 interface UseDashboardAnalyticsReturn {
-  // Current period metrics
   currentMetrics: DashboardMetrics | null;
   yearlyData: YearlySummary | null;
 
-  // Comparisons
   salesComparison: PeriodComparison | null;
   purchasesComparison: PeriodComparison | null;
 
-  // Trends
   salesTrend: PeriodSummary[];
   purchasesTrend: PeriodSummary[];
 
-  // Tax summaries
   salesTaxSummary: TaxSummary | null;
   purchasesTaxSummary: TaxSummary | null;
 
-  // Top entities
   topClients: TopEntity[];
   topSuppliers: TopEntity[];
 
-  // Document distributions
   salesDocumentTypes: DocumentDistribution[];
   purchasesDocumentTypes: DocumentDistribution[];
 
-  // Loading states
   isLoading: boolean;
   error: string | null;
 
-  // Actions
   refreshData: () => Promise<void>;
   loadPeriodData: (periodCode: string) => Promise<void>;
 }
@@ -50,7 +42,6 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
   const { company: currentCompany } = useCompany();
   const [analyticsRepo] = useState<AnalyticsRepository>(() => RepositoryFactory.getAnalyticsRepository());
 
-  // State
   const [currentMetrics, setCurrentMetrics] = useState<DashboardMetrics | null>(null);
   const [yearlyData, setYearlyData] = useState<YearlySummary | null>(null);
   const [salesComparison, setSalesComparison] = useState<PeriodComparison | null>(null);
@@ -66,10 +57,9 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Get last valid period if not provided (previous month for tax declarations)
   const getCurrentPeriod = useCallback(() => {
     if (periodCode) return periodCode;
-    // Return previous month (last closed period for SUNAT declarations)
+    // Previous month: the last closed period for SUNAT declarations
     const now = new Date();
     now.setMonth(now.getMonth() - 1);
     const year = now.getFullYear();
@@ -77,7 +67,6 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
     return `${year}${month}`;
   }, [periodCode]);
 
-  // Load period data
   const loadPeriodData = useCallback(
     async (period: string) => {
       if (!currentCompany) {
@@ -89,10 +78,7 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
       setError(null);
 
       try {
-        // Extract year from period
         const year = parseInt(period.substring(0, 4));
-
-        // Load all analytics data in parallel
         const [
           salesMetrics,
           _purchasesMetrics,
@@ -123,8 +109,7 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
           analyticsRepo.getDocumentDistribution(currentCompany.id, period, 'purchases')
         ]);
 
-        // Update state
-        setCurrentMetrics(salesMetrics); // Or combine sales and purchases metrics as needed
+        setCurrentMetrics(salesMetrics);
         setYearlyData(yearSummary);
         setSalesComparison(salesComp);
         setPurchasesComparison(purchasesComp);
@@ -145,13 +130,11 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
     [currentCompany, analyticsRepo]
   );
 
-  // Refresh data
   const refreshData = useCallback(async () => {
     const period = getCurrentPeriod();
     await loadPeriodData(period);
   }, [getCurrentPeriod, loadPeriodData]);
 
-  // Load data on mount and when company or period changes
   useEffect(() => {
     if (currentCompany) {
       const period = getCurrentPeriod();
@@ -160,7 +143,6 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
   }, [currentCompany, getCurrentPeriod, loadPeriodData]);
 
   return {
-    // Data
     currentMetrics,
     yearlyData,
     salesComparison,
@@ -174,19 +156,14 @@ export function useDashboardAnalytics(periodCode?: string): UseDashboardAnalytic
     salesDocumentTypes,
     purchasesDocumentTypes,
 
-    // States
     isLoading,
     error,
 
-    // Actions
     refreshData,
     loadPeriodData
   };
 }
 
-/**
- * Hook for specific period comparison
- */
 export function usePeriodComparison(periodCode: string, type: 'sales' | 'purchases') {
   const { company: currentCompany } = useCompany();
   const [analyticsRepo] = useState<AnalyticsRepository>(() => RepositoryFactory.getAnalyticsRepository());
@@ -225,9 +202,6 @@ export function usePeriodComparison(periodCode: string, type: 'sales' | 'purchas
   return { comparison, isLoading };
 }
 
-/**
- * Hook for yearly summary
- */
 export function useYearlySummary(year?: number) {
   const { company: currentCompany } = useCompany();
   const [analyticsRepo] = useState<AnalyticsRepository>(() => RepositoryFactory.getAnalyticsRepository());

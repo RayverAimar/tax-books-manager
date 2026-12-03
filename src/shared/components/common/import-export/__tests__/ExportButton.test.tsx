@@ -18,7 +18,16 @@ describe('ExportButton', () => {
     const onExport = vi.fn();
     render(<ExportButton onExport={onExport} isExporting={false} />);
     await user.click(screen.getByText('Exportar'));
-    await user.click(await screen.findByText('Exportar como CSV'));
+    await user.click(await screen.findByText('CSV'));
     expect(onExport).toHaveBeenCalledWith('csv');
+  });
+
+  it('clic en ZIP para SUNAT dispara onExport("zip")', async () => {
+    const user = (await import('@testing-library/user-event')).default.setup();
+    const onExport = vi.fn();
+    render(<ExportButton onExport={onExport} isExporting={false} />);
+    await user.click(screen.getByText('Exportar'));
+    await user.click(await screen.findByText('ZIP para SUNAT'));
+    expect(onExport).toHaveBeenCalledWith('zip');
   });
 });

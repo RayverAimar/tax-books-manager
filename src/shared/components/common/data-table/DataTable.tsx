@@ -1,260 +1,211 @@
 import {
   flexRender,
   getCoreRowModel,
-  getSortedRowModel,
-  getFilteredRowModel,
   useReactTable,
   type ColumnDef,
+  type OnChangeFn,
   type SortingState,
-  type ColumnFiltersState,
-  type RowSelectionState
+  type RowSelectionState,
+  type VisibilityState
 } from '@tanstack/react-table';
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { DevProfiler } from '@/shared/lib/utils/perf-debug';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/shared/components/ui/table';
-import { DataTableToolbar } from './DataTableToolbar';
-import { DataTableFooter, type FooterTotalConfig } from './DataTableFooter';
+import { DataTableFooter } from './DataTableFooter';
 import { Checkbox } from '@/shared/components/ui/checkbox';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/shared/components/ui/dropdown-menu';
 import { cn } from '@/shared/lib/utils';
 import { formatDate } from '@/shared/lib/formatters/date';
 import { showError } from '@/shared/lib/utils/toast';
-import { validateInteger, validateFloat, validateDate } from '@/shared/lib/validators/data-type.validators';
+import { parseCellInput } from './cell-input';
+import type { InvoiceColumnMeta } from './invoice-columns';
+import type { ViewportStore } from './viewport-store';
+import { pinnedClass, pinnedOffsets } from './pinning';
+
+const UNMEASURED_ROW_WINDOW = 60;
+const ROW_HEIGHT = 24;
+const HEADER_HEIGHT = 38;
+const FOOTER_HEIGHT = 28;
+const SELECT_WIDTH = 32;
+
+const INVALID_CELL_STYLE: React.CSSProperties = {
+  boxShadow: 'inset 0 0 0 1.5px hsl(var(--destructive))',
+  color: 'hsl(var(--destructive))'
+};
+
+const FLASH_FRAMES: Keyframe[] = [
+  { boxShadow: 'inset 0 0 0 999px hsl(var(--primary) / 0.3)' },
+  { boxShadow: 'inset 0 0 0 999px hsl(var(--primary) / 0)' }
+];
+
+const KEY_CELL = { key: 'bg-key-cell', strong: 'bg-key-strong' } as const;
+
+type DataType = 'string' | 'integer' | 'float' | 'date';
+type ColumnMeta = Partial<InvoiceColumnMeta>;
+
+export interface RowMenuContext<TData> {
+  row: TData;
+  index: number;
+  columnId: string | null;
+  editCell: (() => void) | null;
+}
+
+interface MenuState<TData> extends RowMenuContext<TData> {
+  x: number;
+  y: number;
+}
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
-  data: TData[];
-  onRowClick?: (row: TData) => void;
-  onSelectionChange?: (selectedRows: TData[]) => void;
-  onDiscardSelected?: () => void;
-  enableSelection?: boolean;
+  /** A window of the result starting at `rowsStart`. */
+  rows: TData[];
+  rowsStart: number;
+  rowCount: number;
+  onVisibleRangeChange: (first: number, last: number) => void;
+  /** Changes with the query; scrolls back to the top. */
+  queryKey: string;
+  sorting: SortingState;
+  onSortingChange: OnChangeFn<SortingState>;
+  rowSelection: RowSelectionState;
+  onRowSelectionChange: OnChangeFn<RowSelectionState>;
+  onSelectAll: () => void;
   onCellEdit?: (rowId: number, columnId: string, newValue: unknown) => Promise<void>;
-  editableColumns?: string[]; // Optional: list of editable column IDs, if not provided all are editable except 'select'
-  totalsConfig?: FooterTotalConfig[]; // Optional: configuration for footer column totals
-  /** Override del overscan automático. Solo uso dev (perf harness). */
+  editableColumns?: string[];
+  columnVisibility?: VisibilityState;
+  totals?: Record<string, number>;
+  cellIssues?: ReadonlyMap<number, ReadonlyMap<string, string>>;
+  activeRowId?: number | null;
+  onRowActivate?: (row: TData, index: number) => void;
+  onRowOpen?: (row: TData, index: number) => void;
+  rowMenu?: (context: RowMenuContext<TData>) => ReactNode;
+  /** Scrolls to the row and flashes it; a new object repeats the effect. */
+  revealRow?: { id: number; index: number } | null;
+  /** Each new value scrolls to the accountant's key columns. */
+  revealKeyColumns?: number;
+  viewport?: ViewportStore;
+  /** Dev only (perf harness). */
   overscanOverride?: number;
 }
 
 export function DataTable<TData, TValue>({
   columns,
-  data,
-  onRowClick,
-  onSelectionChange,
-  onDiscardSelected,
-  enableSelection = true,
+  rows: loadedRows,
+  rowsStart,
+  rowCount,
+  onVisibleRangeChange,
+  queryKey,
+  sorting,
+  onSortingChange,
+  rowSelection,
+  onRowSelectionChange,
+  onSelectAll,
   onCellEdit,
   editableColumns,
-  totalsConfig,
+  columnVisibility,
+  totals,
+  cellIssues,
+  activeRowId,
+  onRowActivate,
+  onRowOpen,
+  rowMenu,
+  revealRow,
+  revealKeyColumns,
+  viewport,
   overscanOverride
 }: DataTableProps<TData, TValue>) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
-  const [globalFilter, setGlobalFilter] = useState('');
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [editingCell, setEditingCell] = useState<{ rowId: number; columnId: string } | null>(null);
   const [editValue, setEditValue] = useState<string>('');
   const [originalEditValue, setOriginalEditValue] = useState<string>('');
-  const [editingDataType, setEditingDataType] = useState<'string' | 'integer' | 'float' | 'date'>('string');
+  const [editingDataType, setEditingDataType] = useState<DataType>('string');
   const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [menu, setMenu] = useState<MenuState<TData> | null>(null);
+  const flashIdRef = useRef<number | null>(null);
+
+  const selectedCount = Object.keys(rowSelection).length;
+  const allSelected = rowCount > 0 && selectedCount >= rowCount;
 
   const selectionColumn: ColumnDef<TData, unknown> = useMemo(
     () => ({
       id: 'select',
-      header: ({ table }) => (
-        <div className="flex h-full items-center justify-center px-1">
+      header: () => (
+        <div className="flex h-full items-center justify-center">
           <Checkbox
-            checked={table.getIsAllPageRowsSelected() || (table.getIsSomePageRowsSelected() && 'indeterminate')}
-            onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-            aria-label="Select all"
-            className="border-white bg-white/20 data-[state=checked]:bg-white data-[state=checked]:text-primary"
+            checked={allSelected || (selectedCount > 0 && 'indeterminate')}
+            onCheckedChange={() => (allSelected ? onRowSelectionChange({}) : onSelectAll())}
+            aria-label="Seleccionar todo"
           />
         </div>
       ),
       cell: ({ row }) => (
-        <div className="px-1">
+        <div className="flex items-center justify-center">
           <Checkbox
             checked={row.getIsSelected()}
             onCheckedChange={(value) => row.toggleSelected(!!value)}
-            aria-label="Select row"
+            aria-label="Seleccionar fila"
             onClick={(e) => e.stopPropagation()}
           />
         </div>
       ),
-      size: 40,
+      size: SELECT_WIDTH,
+      minSize: SELECT_WIDTH,
       enableSorting: false,
       enableHiding: false
     }),
-    []
+    [allSelected, selectedCount, onRowSelectionChange, onSelectAll]
   );
 
-  const tableColumns = useMemo(() => {
-    if (enableSelection) {
-      return [selectionColumn, ...columns];
-    }
-    return columns;
-  }, [columns, enableSelection, selectionColumn]);
-
-  // Reset row selection when data changes completely (e.g., after import)
-  useEffect(() => {
-    setRowSelection({});
-  }, [data]);
+  const tableColumns = useMemo(() => [selectionColumn, ...columns], [columns, selectionColumn]);
 
   const table = useReactTable({
-    data,
+    data: loadedRows,
     columns: tableColumns,
     state: {
       sorting,
-      columnFilters,
-      globalFilter,
-      rowSelection
+      rowSelection,
+      columnVisibility: columnVisibility ?? {}
     },
     enableRowSelection: true,
-    // getRowId estable: cuando ordenamos/filtramos, los rowSelection keys siguen
-    // refiriéndose a la misma fila (no al índice). Sin esto, ordenar invalida
-    // toda la selección y obliga a remount.
+    manualSorting: true,
+    manualFiltering: true,
     getRowId: (row) => String((row as { id?: number | string }).id ?? ''),
-    onSortingChange: setSorting,
-    onColumnFiltersChange: setColumnFilters,
-    onGlobalFilterChange: setGlobalFilter,
-    onRowSelectionChange: (updater) => {
-      setRowSelection(updater);
-      if (onSelectionChange) {
-        const newSelection = typeof updater === 'function' ? updater(rowSelection) : updater;
-        // Con getRowId estable, las keys de newSelection son los row.id originales.
-        const selectedSet = new Set(Object.keys(newSelection).filter((k) => newSelection[k]));
-        const selectedRows = data.filter((d) => selectedSet.has(String((d as { id?: number | string }).id ?? '')));
-        onSelectionChange(selectedRows);
-      }
-    },
+    onSortingChange,
+    onRowSelectionChange,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    columnResizeMode: 'onChange',
     defaultColumn: {
-      minSize: 60,
+      minSize: 40,
       maxSize: 800
     }
   });
 
-  const handleRowClick = useCallback(
-    (rowData: TData) => {
-      onRowClick?.(rowData);
-    },
-    [onRowClick]
-  );
+  const visibleColumns = table.getVisibleLeafColumns();
+  const pins = useMemo(() => pinnedOffsets(visibleColumns), [visibleColumns]);
+  const tableWidth = visibleColumns.reduce((sum, column) => sum + column.getSize(), 0);
 
-  const handleCellDoubleClick = useCallback(
-    (rowId: number, columnId: string, currentValue: unknown, columnMeta?: Record<string, unknown>) => {
-      if (!onCellEdit) return;
-      if (columnId === 'select') return;
-      if (editableColumns && !editableColumns.includes(columnId)) return;
-
-      setEditingCell({ rowId, columnId });
-
-      const dataType = (columnMeta?.dataType as 'string' | 'integer' | 'float' | 'date' | undefined) || 'string';
-      setEditingDataType(dataType);
-
-      if (currentValue === null || currentValue === undefined) {
-        setEditValue('');
-        setOriginalEditValue('');
-        return;
-      }
-
-      if (dataType === 'date') {
-        const formattedDate = formatDate(currentValue as Date | string);
-        setEditValue(formattedDate);
-        setOriginalEditValue(formattedDate);
-      } else {
-        const stringValue = String(currentValue);
-        setEditValue(stringValue);
-        setOriginalEditValue(stringValue);
-      }
-    },
+  const canEdit = useCallback(
+    (columnId: string) =>
+      Boolean(onCellEdit) && columnId !== 'select' && (!editableColumns || editableColumns.includes(columnId)),
     [onCellEdit, editableColumns]
   );
 
-  const handleCellEditSave = useCallback(async () => {
-    if (!editingCell || !onCellEdit || isSaving) return;
+  const handleCellDoubleClick = useCallback(
+    (rowId: number, columnId: string, currentValue: unknown, dataType: DataType) => {
+      if (!canEdit(columnId)) return;
 
-    setIsSaving(true);
-    try {
-      if (editValue.trim() === '') {
-        await onCellEdit(editingCell.rowId, editingCell.columnId, null);
-        setEditingCell(null);
-        setEditValue('');
-        setOriginalEditValue('');
-        setEditingDataType('string');
-        setIsSaving(false);
-        return;
-      }
+      setEditingCell({ rowId, columnId });
+      setEditingDataType(dataType);
 
-      let parsedValue: unknown;
-      let validationResult;
-
-      switch (editingDataType) {
-        case 'integer': {
-          validationResult = validateInteger(editValue, { allowNull: false });
-          if (!validationResult.isValid) {
-            showError('Número entero inválido', {
-              description: validationResult.errorMessage || 'Por favor, ingrese un número entero válido sin decimales.'
-            });
-            setEditValue(originalEditValue);
-            setIsSaving(false);
-            return;
-          }
-          parsedValue = validationResult.sanitizedValue;
-          break;
-        }
-
-        case 'float': {
-          validationResult = validateFloat(editValue, { allowNull: false, decimals: 2 });
-          if (!validationResult.isValid) {
-            showError('Número decimal inválido', {
-              description: validationResult.errorMessage || 'Por favor, ingrese un número decimal válido.'
-            });
-            setEditValue(originalEditValue);
-            setIsSaving(false);
-            return;
-          }
-          parsedValue = validationResult.sanitizedValue;
-          break;
-        }
-
-        case 'date': {
-          validationResult = validateDate(editValue, { allowNull: false });
-          if (!validationResult.isValid) {
-            showError('Fecha inválida', {
-              description: validationResult.errorMessage || 'Por favor, use el formato DD/MM/YYYY con valores válidos.'
-            });
-            setEditValue(originalEditValue);
-            setIsSaving(false);
-            return;
-          }
-          const dateObj = validationResult.sanitizedValue as Date;
-          const year = dateObj.getFullYear();
-          const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-          const day = String(dateObj.getDate()).padStart(2, '0');
-          parsedValue = `${year}-${month}-${day}`;
-          break;
-        }
-
-        case 'string':
-        default:
-          parsedValue = editValue;
-          break;
-      }
-
-      await onCellEdit(editingCell.rowId, editingCell.columnId, parsedValue);
-      setEditingCell(null);
-      setEditValue('');
-      setOriginalEditValue('');
-      setEditingDataType('string');
-    } catch {
-      // Keep editing mode open on error so user can retry
-    } finally {
-      setIsSaving(false);
-    }
-  }, [editingCell, editValue, originalEditValue, editingDataType, onCellEdit, isSaving]);
+      const text =
+        currentValue === null || currentValue === undefined
+          ? ''
+          : dataType === 'date'
+            ? formatDate(currentValue as Date | string)
+            : String(currentValue);
+      setEditValue(text);
+      setOriginalEditValue(text);
+    },
+    [canEdit]
+  );
 
   const handleCellEditCancel = useCallback(() => {
     setEditingCell(null);
@@ -263,14 +214,57 @@ export function DataTable<TData, TValue>({
     setEditingDataType('string');
   }, []);
 
+  // Leaving the cell saves it, like Excel; a SUNAT rejection restores the old value.
+  // With Enter, a rejection keeps the cell open for correction.
+  const handleCellEditSave = useCallback(
+    async (closeOnReject: boolean) => {
+      if (!editingCell || !onCellEdit || savingRef.current) return;
+      if (editValue === originalEditValue) {
+        handleCellEditCancel();
+        return;
+      }
+
+      const decimals = (table.getColumn(editingCell.columnId)?.columnDef.meta as ColumnMeta | undefined)?.decimals;
+      const parsed = parseCellInput(editValue, editingDataType, decimals);
+      if (!parsed.ok) {
+        showError(parsed.title, { description: parsed.description });
+        if (closeOnReject) handleCellEditCancel();
+        else setEditValue(originalEditValue);
+        return;
+      }
+
+      savingRef.current = true;
+      setIsSaving(true);
+      try {
+        await onCellEdit(editingCell.rowId, editingCell.columnId, parsed.value);
+        handleCellEditCancel();
+      } catch {
+        if (closeOnReject) handleCellEditCancel();
+      } finally {
+        savingRef.current = false;
+        setIsSaving(false);
+      }
+    },
+    [editingCell, editValue, originalEditValue, editingDataType, onCellEdit, handleCellEditCancel, table]
+  );
+
   const handleCellEditKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        handleCellEditSave();
+        void handleCellEditSave(false);
       } else if (e.key === 'Escape') {
         e.preventDefault();
         handleCellEditCancel();
+      } else if (e.key === 'Home' || e.key === 'End') {
+        // On macOS Home/End scroll the table, which would move the edited row out of view and close it.
+        e.preventDefault();
+        const input = e.currentTarget;
+        const at = e.key === 'Home' ? 0 : input.value.length;
+        input.setSelectionRange(
+          e.shiftKey ? Math.min(at, input.selectionStart ?? at) : at,
+          e.shiftKey ? Math.max(at, input.selectionEnd ?? at) : at
+        );
       }
     },
     [handleCellEditSave, handleCellEditCancel]
@@ -278,230 +272,352 @@ export function DataTable<TData, TValue>({
 
   const rows = table.getRowModel().rows;
 
-  // Virtualización: solo renderizamos las filas visibles + un buffer arriba/abajo.
-  // El cuello medido a 500 filas × 51 cols era ~880ms/sort. La causa raíz: 25k
-  // celdas DOM montadas. Virtualizando bajamos a ~30 filas × 51 cols = 1500
-  // celdas. El padding-row pattern mantiene <table> semantics y sticky header.
+  // Rows not yet loaded from SQLite render as reserved space.
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const ROW_HEIGHT_ESTIMATE = 28; // text-xs + py-0.5 + border-b ≈ 28px
-  // Overscan 10: mejor balance medido en ambos engines.
-  //
-  // Sweep empírico (Chromium harness, 500 filas, ms wall clock):
-  //   overscan 1:   sort 59-76,  selectAll 83,  scroll5000 55,  DOM 27 filas
-  //   overscan 10:  sort 80-102, selectAll 122, scroll5000 86,  DOM 36 filas ← elegido
-  //   overscan 30:  sort 108-148, selectAll 317, scroll5000 133, DOM 56 filas
-  //   overscan 100: sort 230-389, selectAll 775, scroll5000 312, DOM 126 filas
-  //
-  // Mismo patrón en WKWebView (Mac): subir overscan empeora linealmente todo.
-  // El costo de DOM extra escala más rápido que el beneficio de buffer.
-  //
-  // 10 es el sweet spot: ~280px de buffer (5 filas arriba + 5 abajo) cubre
-  // scroll suave con rueda (3-4 frames de gracia). Para jump scroll grande
-  // hay ~50-80ms de blanks por 1 frame — aceptable vs el costo de mantener
-  // 2-3× más DOM en todos los demás casos.
+  // Overscan 10: more DOM slows sort/selection/scroll linearly (measured in Chromium and WKWebView).
   const OVERSCAN = overscanOverride ?? 10;
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: rowCount,
     getScrollElement: () => scrollContainerRef.current,
-    estimateSize: () => ROW_HEIGHT_ESTIMATE,
+    estimateSize: () => ROW_HEIGHT,
     overscan: OVERSCAN
   });
   const measuredVirtualRows = virtualizer.getVirtualItems();
-  // Fallback: si el virtualizer aún no midió el contenedor (jsdom en tests,
-  // primer render antes del layout en prod), rendereamos todas las filas
-  // sin offsets. En prod-runtime real este array se sobreescribe en el
-  // siguiente render con la ventana virtualizada.
+  // Before the container is measured, paint only a first window: all rows would freeze the UI.
   const virtualRows =
-    measuredVirtualRows.length > 0 || rows.length === 0
+    measuredVirtualRows.length > 0 || rowCount === 0
       ? measuredVirtualRows
-      : rows.map((_, index) => ({ index, start: 0, end: 0, key: index, size: 0, lane: 0 }));
+      : Array.from({ length: Math.min(rowCount, UNMEASURED_ROW_WINDOW) }, (_, index) => ({
+          index,
+          start: index * ROW_HEIGHT,
+          end: (index + 1) * ROW_HEIGHT,
+          key: index,
+          size: ROW_HEIGHT,
+          lane: 0
+        }));
   const totalHeight = virtualizer.getTotalSize();
   const useVirtualOffsets = measuredVirtualRows.length > 0;
   const paddingTop = useVirtualOffsets ? virtualRows[0].start : 0;
   const paddingBottom = useVirtualOffsets ? totalHeight - virtualRows[virtualRows.length - 1].end : 0;
 
+  const firstRendered = virtualRows[0]?.index ?? 0;
+  const lastRendered = virtualRows[virtualRows.length - 1]?.index ?? 0;
+  useEffect(() => {
+    if (rowCount > 0) onVisibleRangeChange(firstRendered, lastRendered);
+  }, [firstRendered, lastRendered, rowCount, onVisibleRangeChange]);
+
+  const scrollOffset = virtualizer.scrollOffset ?? 0;
+  const viewportHeight = virtualizer.scrollRect?.height ?? 0;
+  useEffect(() => {
+    if (!viewport) return;
+    if (rowCount === 0) return viewport.set(0, -1);
+    if (viewportHeight === 0) return viewport.set(firstRendered, lastRendered);
+    const first = Math.min(rowCount - 1, Math.floor(scrollOffset / ROW_HEIGHT));
+    const bodyHeight = viewportHeight - HEADER_HEIGHT - FOOTER_HEIGHT;
+    const last = Math.min(rowCount - 1, Math.floor((scrollOffset + bodyHeight) / ROW_HEIGHT) - 1);
+    viewport.set(first, Math.max(first, last));
+  }, [viewport, rowCount, scrollOffset, viewportHeight, firstRendered, lastRendered]);
+
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+  }, [queryKey]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!revealKeyColumns || !container) return;
+    const keys = container.querySelectorAll<HTMLElement>('th[data-key-column]');
+    if (keys.length === 0) return;
+    // Land the first key column right after the pinned columns.
+    let pinnedEnd = 0;
+    for (const th of container.querySelectorAll<HTMLElement>('thead th')) {
+      if (th.style.left) pinnedEnd = Math.max(pinnedEnd, parseFloat(th.style.left) + th.offsetWidth);
+    }
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    container.scrollTo({ left: keys[0].offsetLeft - pinnedEnd, behavior: reduce ? 'auto' : 'smooth' });
+  }, [revealKeyColumns]);
+
+  useEffect(() => {
+    if (!revealRow) return;
+    flashIdRef.current = revealRow.id;
+    virtualizer.scrollToIndex(revealRow.index, { align: 'center' });
+  }, [revealRow, virtualizer]);
+
+  // The flashed row may arrive late from SQLite, so retry on every render until it is painted.
+  useEffect(() => {
+    const id = flashIdRef.current;
+    if (id === null) return;
+    const tr = scrollContainerRef.current?.querySelector(`tr[data-row-id="${id}"]`);
+    if (!tr) return;
+    flashIdRef.current = null;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    for (const cell of tr.children) {
+      cell.animate?.(FLASH_FRAMES, { duration: 1500, easing: 'cubic-bezier(0.3, 0, 0.2, 1)' });
+    }
+  }, [revealRow, loadedRows, firstRendered, lastRendered]);
+
+  const rowAt = useCallback(
+    (index: number) => (index >= rowsStart ? rows[index - rowsStart]?.original : undefined),
+    [rows, rowsStart]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!onRowOpen || (e.key !== 'Enter' && e.key !== ' ')) return;
+    const target = e.target as HTMLElement;
+    if (target.tagName === 'INPUT' || (e.key === ' ' && target !== e.currentTarget)) return;
+    const fromTarget = target.closest<HTMLElement>('tr[data-index]')?.dataset.index;
+    let index = fromTarget === undefined ? -1 : Number(fromTarget);
+    if (index === -1) {
+      const selectedIds = Object.keys(rowSelection);
+      const id = activeRowId ?? (selectedIds.length === 1 ? Number(selectedIds[0]) : null);
+      const found = rows.findIndex((row) => Number((row.original as { id?: number }).id) === id);
+      index = found === -1 ? -1 : found + rowsStart;
+    }
+    const row = index === -1 ? undefined : rowAt(index);
+    if (!row) return;
+    e.preventDefault();
+    onRowOpen(row, index);
+  };
+
+  const columnCount = visibleColumns.length + 1;
+  // With few rows the table fills the height so the footer stays at the bottom.
+  const fillsViewport = viewportHeight > 0 && totalHeight + HEADER_HEIGHT + FOOTER_HEIGHT < viewportHeight;
+
   return (
-    <div className="flex h-full flex-col">
-      <DevProfiler id="DataTableToolbar">
-        <DataTableToolbar
-          table={table}
-          globalFilter={globalFilter}
-          setGlobalFilter={setGlobalFilter}
-          selectedRows={Object.keys(rowSelection).length}
-          onDiscardSelected={onDiscardSelected}
-        />
-      </DevProfiler>
-
-      {/* min-h-0 es CRÍTICO: sin esto, flex-1 + overflow-y-auto crece al tamaño
-          del contenido (todas las filas) → virtualizer mide full-height y no
-          virtualiza. Con min-h-0 el contenedor se constrain a la altura
-          disponible del flex parent, scroll se activa, virtualizer trabaja. */}
-      <div ref={scrollContainerRef} className="mt-4 min-h-0 flex-1 overflow-y-auto overflow-x-scroll rounded-md border">
-        {/* Profiler dev-only del árbol completo de la tabla — actualDuration aquí
-            incluye header + body + footer. Para descomponer, hay un Profiler
-            adicional dentro de DataTableFooter con id="DataTableFooter". */}
-        <DevProfiler id="DataTable">
-          <Table>
-            <TableHeader className="sticky top-0 z-10 bg-primary">
-              {table.getHeaderGroups().map((headerGroup) => (
-                <TableRow key={headerGroup.id} className="!hover:bg-primary hover:!bg-primary">
-                  {headerGroup.headers.map((header) => {
-                    const isSelectionColumn = header.column.id === 'select';
-                    const meta = header.column.columnDef.meta as {
-                      headerClassName?: string;
-                      headerStyle?: React.CSSProperties;
-                    };
-                    const headerClassName = meta?.headerClassName || '';
-                    const headerStyle = meta?.headerStyle;
-                    return (
-                      <TableHead
-                        key={header.id}
-                        style={{ width: header.getSize(), ...headerStyle }}
-                        className={cn(
-                          'whitespace-nowrap p-0',
-                          isSelectionColumn &&
-                            'sticky left-0 z-[15] bg-primary shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]',
-                          headerClassName
-                        )}
-                      >
-                        {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                      </TableHead>
-                    );
-                  })}
-                </TableRow>
-              ))}
-            </TableHeader>
-            <TableBody>
-              {rows.length ? (
-                <>
-                  {/* Spacer top: ocupa el espacio de las filas no renderizadas arriba */}
-                  {paddingTop > 0 && (
-                    <tr aria-hidden="true">
-                      <td colSpan={tableColumns.length} style={{ height: paddingTop, padding: 0, border: 'none' }} />
-                    </tr>
-                  )}
-                  {virtualRows.map((virtualRow) => {
-                    const row = rows[virtualRow.index];
-                    return (
-                      <TableRow
-                        key={row.id}
-                        data-state={row.getIsSelected() && 'selected'}
-                        onClick={() => handleRowClick(row.original)}
-                        // content-visibility: auto → el navegador saltea layout/paint de filas
-                        // fuera del viewport. Crítico con 100-500 filas × 80 columnas:
-                        // sin esto, abrir un dialog dispara recalc de layout sobre todas
-                        // las celdas detrás (1.2s observado en Safari Web Inspector).
-                        // contain-intrinsic-size: hint inicial de altura (~28px) para evitar
-                        // flicker antes de que el navegador mida la fila real.
-                        className={cn(
-                          'cursor-pointer transition-colors hover:bg-muted/50',
-                          '[content-visibility:auto] [contain-intrinsic-size:auto_28px]'
-                        )}
-                        style={{
-                          backgroundColor: row.getIsSelected() ? 'rgb(186, 230, 253)' : undefined
-                        }}
-                        onMouseEnter={(e) => {
-                          if (row.getIsSelected()) {
-                            e.currentTarget.style.backgroundColor = 'rgb(125, 211, 252)';
-                          }
-                        }}
-                        onMouseLeave={(e) => {
-                          if (row.getIsSelected()) {
-                            e.currentTarget.style.backgroundColor = 'rgb(186, 230, 253)';
-                          }
-                        }}
-                      >
-                        {row.getVisibleCells().map((cell) => {
-                          const isSelectionColumn = cell.column.id === 'select';
-                          const rowData = row.original as { id?: number };
-                          const rowId = (rowData.id as number) || (row.id as unknown as number);
-                          const columnId = cell.column.id;
-                          const isEditing = editingCell?.rowId === rowId && editingCell?.columnId === columnId;
-                          const cellMeta = cell.column.columnDef.meta as {
-                            cellClassName?: string;
-                            cellStyle?: React.CSSProperties;
-                          };
-                          const cellClassName = cellMeta?.cellClassName || '';
-                          const cellStyle = cellMeta?.cellStyle;
-
-                          return (
-                            <TableCell
-                              key={cell.id}
-                              style={{
-                                width: cell.column.getSize(),
-                                backgroundColor:
-                                  isSelectionColumn && row.getIsSelected() ? 'rgb(186, 230, 253)' : undefined,
-                                position: isEditing ? 'relative' : undefined,
-                                ...cellStyle
-                              }}
-                              className={cn(
-                                'overflow-visible whitespace-nowrap',
-                                isSelectionColumn && 'sticky left-0 z-[5] shadow-[2px_0_5px_-2px_rgba(0,0,0,0.1)]',
-                                isSelectionColumn && !row.getIsSelected() && 'bg-background',
-                                cellClassName
-                              )}
-                              onDoubleClick={(e) => {
-                                if (!isSelectionColumn) {
-                                  e.stopPropagation();
-                                  const cellValue = cell.getValue();
-                                  handleCellDoubleClick(
-                                    rowId,
-                                    columnId,
-                                    cellValue,
-                                    cell.column.columnDef.meta as Record<string, unknown> | undefined
-                                  );
-                                }
-                              }}
-                            >
-                              {isEditing ? (
-                                <input
-                                  type="text"
-                                  value={editValue}
-                                  onChange={(e) => setEditValue(e.target.value)}
-                                  onKeyDown={handleCellEditKeyDown}
-                                  onBlur={handleCellEditCancel}
-                                  onClick={(e) => e.currentTarget.select()}
-                                  autoFocus
-                                  disabled={isSaving}
-                                  className={
-                                    'absolute inset-0 w-full h-full px-1 py-0.5 text-xs ' +
-                                    'border-2 border-primary focus:outline-none box-border'
-                                  }
-                                  style={{ margin: 0 }}
-                                />
-                              ) : (
-                                flexRender(cell.column.columnDef.cell, cell.getContext())
-                              )}
-                            </TableCell>
-                          );
-                        })}
-                      </TableRow>
-                    );
-                  })}
-                  {/* Spacer bottom: ocupa el espacio de las filas no renderizadas abajo */}
-                  {paddingBottom > 0 && (
-                    <tr aria-hidden="true">
-                      <td colSpan={tableColumns.length} style={{ height: paddingBottom, padding: 0, border: 'none' }} />
-                    </tr>
-                  )}
-                </>
-              ) : (
-                <>
-                  <TableRow>
-                    <TableCell colSpan={columns.length} className="h-24 text-center">
-                      No se encontraron resultados.
-                    </TableCell>
-                  </TableRow>
-                  <tr style={{ height: '100%' }}>
-                    <td colSpan={tableColumns.length} style={{ padding: 0, border: 'none' }} />
+    <div
+      ref={scrollContainerRef}
+      tabIndex={-1}
+      onKeyDown={handleKeyDown}
+      className="relative h-full min-h-0 overflow-auto bg-background outline-none [overflow-anchor:none]"
+      data-testid="data-table-scroll"
+    >
+      <DevProfiler id="DataTable">
+        <table
+          className="table-fixed border-separate border-spacing-0 text-sm"
+          style={{ width: '100%', minWidth: tableWidth, height: fillsViewport ? '100%' : undefined }}
+        >
+          <colgroup>
+            {visibleColumns.map((column) => (
+              <col key={column.id} style={{ width: column.getSize() }} />
+            ))}
+            <col />
+          </colgroup>
+          <thead>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <tr key={headerGroup.id}>
+                {headerGroup.headers.map((header) => {
+                  const pin = pins.get(header.column.id);
+                  const meta = header.column.columnDef.meta as ColumnMeta | undefined;
+                  return (
+                    <th
+                      key={header.id}
+                      aria-sort={
+                        header.column.getIsSorted() === 'asc'
+                          ? 'ascending'
+                          : header.column.getIsSorted() === 'desc'
+                            ? 'descending'
+                            : undefined
+                      }
+                      data-key-column={meta?.keyColumn ? true : undefined}
+                      style={{ left: pin?.left }}
+                      className={cn(
+                        'sticky top-0 z-[3] h-[38px] border-b border-r border-b-border border-r-rule bg-card p-0',
+                        'text-left align-middle text-2xs font-medium leading-tight text-muted-foreground',
+                        meta?.numeric && 'text-right',
+                        meta?.keyColumn && 'bg-primary text-primary-foreground',
+                        pin && 'z-[4]',
+                        pinnedClass(pin)
+                      )}
+                    >
+                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                    </th>
+                  );
+                })}
+                <th aria-hidden="true" className="sticky top-0 z-[3] border-b bg-card p-0" />
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {rowCount ? (
+              <>
+                {paddingTop > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={columnCount} style={{ height: paddingTop, padding: 0, border: 'none' }} />
                   </tr>
-                </>
-              )}
-            </TableBody>
-            <DataTableFooter table={table} totalsConfig={totalsConfig} />
-          </Table>
-        </DevProfiler>
-      </div>
+                )}
+                {virtualRows.map((virtualRow) => {
+                  const row = rows[virtualRow.index - rowsStart];
+                  if (!row) {
+                    return (
+                      <tr key={`pending-${virtualRow.index}`} aria-busy="true" style={{ height: ROW_HEIGHT }}>
+                        <td colSpan={columnCount} className="border-b border-rule" />
+                      </tr>
+                    );
+                  }
+                  const rowId = Number((row.original as { id?: number }).id ?? row.id);
+                  const isSelected = row.getIsSelected();
+                  const isActive = activeRowId === rowId;
+                  const highlighted = isSelected || isActive;
+                  return (
+                    <tr
+                      key={row.id}
+                      data-row-id={rowId}
+                      data-index={virtualRow.index}
+                      data-state={isSelected ? 'selected' : undefined}
+                      aria-current={isActive || undefined}
+                      onClick={() => onRowActivate?.(row.original, virtualRow.index)}
+                      onContextMenu={
+                        rowMenu
+                          ? (e) => {
+                              e.preventDefault();
+                              const columnId =
+                                (e.target as HTMLElement).closest<HTMLElement>('td[data-column]')?.dataset.column ??
+                                null;
+                              const cell = row.getVisibleCells().find((c) => c.column.id === columnId);
+                              const meta = cell?.column.columnDef.meta as ColumnMeta | undefined;
+                              setMenu({
+                                x: e.clientX,
+                                y: e.clientY,
+                                row: row.original,
+                                index: virtualRow.index,
+                                columnId,
+                                editCell:
+                                  cell && columnId && canEdit(columnId)
+                                    ? () =>
+                                        handleCellDoubleClick(
+                                          rowId,
+                                          columnId,
+                                          cell.getValue(),
+                                          meta?.dataType ?? 'string'
+                                        )
+                                    : null
+                              });
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        'group/row',
+                        onRowActivate && 'cursor-pointer',
+                        // content-visibility lets the browser skip layout and paint of off-screen rows.
+                        '[content-visibility:auto] [contain-intrinsic-size:auto_24px]'
+                      )}
+                      style={{ height: ROW_HEIGHT }}
+                    >
+                      {row.getVisibleCells().map((cell, cellIndex) => {
+                        const columnId = cell.column.id;
+                        const meta = cell.column.columnDef.meta as ColumnMeta | undefined;
+                        const pin = pins.get(columnId);
+                        const isEditing = editingCell?.rowId === rowId && editingCell?.columnId === columnId;
+                        const issue = cellIssues?.get(rowId)?.get(columnId);
+
+                        return (
+                          <td
+                            key={cell.id}
+                            data-column={columnId}
+                            style={{ left: pin?.left, ...(issue && INVALID_CELL_STYLE) }}
+                            title={issue}
+                            aria-invalid={issue ? true : undefined}
+                            className={cn(
+                              'h-6 overflow-hidden text-ellipsis whitespace-nowrap border-b border-r border-rule px-2',
+                              'group-hover/row:shadow-[inset_0_0_0_999px_hsl(var(--foreground)/0.035)]',
+                              meta?.numeric && 'text-right tabular-nums',
+                              columnId === 'select' && 'px-0',
+                              highlighted
+                                ? 'bg-sel-row'
+                                : pin
+                                  ? 'bg-background'
+                                  : meta?.keyColumn && KEY_CELL[meta.keyColumn],
+                              pin && 'z-[2]',
+                              pinnedClass(pin),
+                              isActive && cellIndex === 0 && 'shadow-[inset_2px_0_0_hsl(var(--primary))]',
+                              isEditing && 'relative overflow-visible p-0'
+                            )}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              if (columnId === 'select') {
+                                onRowOpen?.(row.original, virtualRow.index);
+                                return;
+                              }
+                              handleCellDoubleClick(rowId, columnId, cell.getValue(), meta?.dataType ?? 'string');
+                            }}
+                          >
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                value={editValue}
+                                onChange={(e) => setEditValue(e.target.value)}
+                                onKeyDown={handleCellEditKeyDown}
+                                onBlur={() => void handleCellEditSave(true)}
+                                onClick={(e) => e.stopPropagation()}
+                                onFocus={(e) => e.currentTarget.select()}
+                                autoFocus
+                                disabled={isSaving}
+                                className={cn(
+                                  'absolute inset-0 z-[5] h-full w-full rounded-[2px] bg-control px-[7px] font-medium',
+                                  'shadow-[0_0_0_2px_hsl(var(--primary)),0_4px_12px_rgba(0,0,0,0.12)] outline-none',
+                                  meta?.numeric && 'text-right tabular-nums'
+                                )}
+                              />
+                            ) : (
+                              flexRender(cell.column.columnDef.cell, cell.getContext())
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td
+                        className={cn(
+                          'border-b border-rule',
+                          'group-hover/row:shadow-[inset_0_0_0_999px_hsl(var(--foreground)/0.035)]',
+                          highlighted && 'bg-sel-row'
+                        )}
+                      />
+                    </tr>
+                  );
+                })}
+                {paddingBottom > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={columnCount} style={{ height: paddingBottom, padding: 0, border: 'none' }} />
+                  </tr>
+                )}
+              </>
+            ) : (
+              <tr>
+                <td colSpan={columnCount} className="h-24 text-center text-muted-foreground">
+                  No se encontraron resultados.
+                </td>
+              </tr>
+            )}
+            {fillsViewport && (
+              <tr aria-hidden="true" style={{ height: '100%' }}>
+                <td colSpan={columnCount} style={{ padding: 0, border: 'none' }} />
+              </tr>
+            )}
+          </tbody>
+          <DataTableFooter columns={visibleColumns} pins={pins} totals={totals} />
+        </table>
+      </DevProfiler>
+      {rowMenu && (
+        <DropdownMenu open={menu !== null} onOpenChange={(open) => !open && setMenu(null)} modal={false}>
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden="true"
+              tabIndex={-1}
+              className="pointer-events-none fixed h-0 w-0"
+              style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }}
+            />
+          </DropdownMenuTrigger>
+          {menu && (
+            <DropdownMenuContent
+              align="start"
+              side="bottom"
+              sideOffset={2}
+              className="min-w-[220px]"
+              onCloseAutoFocus={(e) => e.preventDefault()}
+            >
+              {rowMenu(menu)}
+            </DropdownMenuContent>
+          )}
+        </DropdownMenu>
+      )}
     </div>
   );
 }

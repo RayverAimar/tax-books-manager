@@ -1,8 +1,3 @@
-/**
- * Logger utility for production-ready logging
- * Provides consistent logging with environment awareness
- */
-
 type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 interface LoggerConfig {
@@ -23,8 +18,6 @@ class Logger {
   private config: LoggerConfig;
 
   constructor() {
-    // In production, only show warnings and errors
-    // In development, show all logs
     const isDevelopment = import.meta.env.DEV;
 
     this.config = {
@@ -79,9 +72,6 @@ class Logger {
     }
   }
 
-  /**
-   * Group related logs together
-   */
   group(label: string): void {
     if (this.config.enableDebug) {
       console.group(label);
@@ -94,9 +84,6 @@ class Logger {
     }
   }
 
-  /**
-   * Log performance timing
-   */
   time(label: string): void {
     if (this.config.enableDebug) {
       console.time(label);
@@ -109,9 +96,6 @@ class Logger {
     }
   }
 
-  /**
-   * Create a table in console (useful for debugging data)
-   */
   table(data: unknown): void {
     if (this.config.enableDebug) {
       console.table(data);
@@ -119,8 +103,6 @@ class Logger {
   }
 }
 
-// Export a singleton instance
 export const logger = new Logger();
 
-// Export type for use in other files
 export type { Logger };

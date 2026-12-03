@@ -1,68 +1,54 @@
 import React from 'react';
-import { BookOpen, ChevronRight } from 'lucide-react';
+import { Calendar, BarChart3, ChevronRight, Lock, Upload } from 'lucide-react';
 import { Button } from '@/shared/components/ui/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/shared/components/ui/card';
+import { StepDots } from './StepDots';
 
-/**
- * Welcome Step Props
- */
 interface WelcomeStepProps {
   onNext: () => void;
 }
 
-/**
- * Welcome Step Component
- * First step of onboarding flow - welcome message and intro
- */
-export const WelcomeStep: React.FC<WelcomeStepProps> = ({ onNext }) => {
-  return (
-    <Card className="border-2">
-      <CardHeader className="text-center">
-        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-          <BookOpen className="h-8 w-8 text-primary" />
-        </div>
-        <CardTitle className="text-3xl">¡Bienvenido a Tax Books Manager!</CardTitle>
-        <CardDescription className="text-base">Tu solución para gestionar registros contables SUNAT</CardDescription>
-      </CardHeader>
+const FEATURES = [
+  { icon: Upload, text: 'Importa y exporta archivos CSV en formato SUNAT' },
+  { icon: Calendar, text: 'Gestiona múltiples periodos contables' },
+  { icon: BarChart3, text: 'Visualiza métricas y reportes financieros' },
+  { icon: Lock, text: 'Almacenamiento local seguro en tu dispositivo' }
+];
 
-      <CardContent className="space-y-4">
-        <div className="space-y-3 text-sm text-muted-foreground">
-          <p className="text-center">
-            Esta aplicación te ayudará a administrar tus libros electrónicos de compras y ventas de manera eficiente.
-          </p>
+export const WelcomeStep: React.FC<WelcomeStepProps> = ({ onNext }) => (
+  <div className="flex h-full flex-col">
+    <div className="flex-1 space-y-4">
+      <header>
+        <h1 className="text-lg font-semibold">¡Bienvenido a Libros Electrónicos!</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Tu solución para gestionar registros contables SUNAT</p>
+      </header>
 
-          <div className="rounded-lg border bg-muted/50 p-4">
-            <h3 className="mb-2 font-semibold text-foreground">Características principales:</h3>
-            <ul className="space-y-2">
-              <li className="flex items-start gap-2">
-                <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-                <span>Importa y exporta archivos CSV en formato SUNAT</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-                <span>Gestiona múltiples periodos contables</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-                <span>Visualiza métricas y reportes financieros</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-primary" />
-                <span>Almacenamiento local seguro en tu dispositivo</span>
-              </li>
-            </ul>
-          </div>
+      <p className="text-sm">
+        Esta aplicación te ayudará a administrar tus libros electrónicos de compras y ventas de manera eficiente.
+      </p>
 
-          <p className="text-center text-xs">Para comenzar, necesitarás registrar la información de tu empresa</p>
-        </div>
-      </CardContent>
+      <div>
+        <h2 className="mb-2 text-sm font-semibold">Características principales:</h2>
+        <ul className="space-y-3">
+          {FEATURES.map(({ icon: Icon, text }) => (
+            <li key={text} className="flex items-center gap-3 text-sm">
+              <Icon className="h-4 w-4 shrink-0 text-primary" />
+              {text}
+            </li>
+          ))}
+        </ul>
+      </div>
 
-      <CardFooter className="flex justify-end">
-        <Button onClick={onNext} size="lg" className="w-full sm:w-auto">
-          Comenzar
-          <ChevronRight className="ml-2 h-4 w-4" />
-        </Button>
-      </CardFooter>
-    </Card>
-  );
-};
+      <p className="text-sm text-muted-foreground">
+        Para comenzar, necesitarás registrar la información de tu empresa.
+      </p>
+    </div>
+
+    <div className="flex items-center justify-between">
+      <StepDots count={2} current={1} />
+      <Button onClick={onNext}>
+        Comenzar
+        <ChevronRight className="ml-1 h-3.5 w-3.5" />
+      </Button>
+    </div>
+  </div>
+);

@@ -1,10 +1,7 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Returns `value` after it has been stable for `delay` ms.
- *
- * Used in inputs that drive expensive filtering/sorting to keep typing
- * responsive on slower machines (cell paint cost for wide tables).
+ * Returns `value` once stable for `delay` ms, keeping typing responsive when filtering wide tables on slow machines.
  */
 export function useDebouncedValue<T>(value: T, delay = 300): T {
   const [debounced, setDebounced] = useState(value);

@@ -1,9 +1,7 @@
 import { toast as sonnerToast } from 'sonner';
-
-/**
- * Centralized toast utility for consistent notifications across the app
- * Single source of truth for toast configuration and styling
- */
+import { formatCount } from '@/shared/components/shell/format';
+import type { InvoiceType } from '@/shared/types/invoice.types';
+import { fileNameOf } from './file-name';
 
 interface ToastAction {
   label: string;
@@ -11,73 +9,70 @@ interface ToastAction {
 }
 
 interface ToastOptions {
+  /** Same id replaces the previous toast, so a multi-step task shows one evolving message. */
+  id?: string | number;
   description?: string;
   action?: ToastAction;
   duration?: number;
 }
 
-/**
- * Show a success toast with green styling
- * Default duration: 4 seconds
- */
+const SUCCESS_DURATION = 4000;
+const ACTION_DURATION = 6000;
+const MAX_DURATION = 12000;
+
+/** Reading time: ~60 ms per character over a base, clamped between `min` and 12 s. */
+export function readableDuration(min: number, ...texts: (string | undefined)[]): number {
+  const chars = texts.reduce((sum, text) => sum + (text?.length ?? 0), 0);
+  return Math.min(MAX_DURATION, Math.max(min, 4000 + chars * 60));
+}
+
+/** Success: 4 s, or 6 s with an action so there is time to use it. */
 export function showSuccess(message: string, options?: ToastOptions) {
   return sonnerToast.success(message, {
+    id: options?.id,
     description: options?.description,
     action: options?.action,
-    duration: options?.duration || 4000
+    duration: options?.duration ?? (options?.action ? ACTION_DURATION : SUCCESS_DURATION)
   });
 }
 
-/**
- * Show an error toast with red styling
- * Default duration: 10 seconds (longer for errors with instructions)
- */
+/** Error: at least 6 s, longer for longer messages, up to 12 s. */
 export function showError(message: string, options?: ToastOptions) {
   return sonnerToast.error(message, {
+    id: options?.id,
     description: options?.description,
     action: options?.action,
-    duration: options?.duration || 10000
+    duration: options?.duration ?? readableDuration(6000, message, options?.description)
   });
 }
 
-/**
- * Show an info toast with blue styling
- * Default duration: 6 seconds
- */
 export function showInfo(message: string, options?: ToastOptions) {
   return sonnerToast.info(message, {
+    id: options?.id,
     description: options?.description,
     action: options?.action,
-    duration: options?.duration || 6000
+    duration: options?.duration ?? SUCCESS_DURATION
   });
 }
 
-/**
- * Show a warning toast with yellow styling
- * Default duration: 8 seconds (longer for warnings)
- */
+/** Warning: at least 7 s, longer for longer messages, up to 12 s. */
 export function showWarning(message: string, options?: ToastOptions) {
   return sonnerToast.warning(message, {
+    id: options?.id,
     description: options?.description,
     action: options?.action,
-    duration: options?.duration || 8000
+    duration: options?.duration ?? readableDuration(7000, message, options?.description)
   });
 }
 
-/**
- * Show a loading toast that returns a function to dismiss it
- */
 export function showLoading(message: string) {
   return sonnerToast.loading(message);
 }
 
-/**
- * Create a "Show in Folder" action for file exports
- * This is a common pattern used across PDF and ZIP exports
- */
+/** "Mostrar en carpeta" action of the export toasts. */
 export function createShowInFolderAction(filePath: string): ToastAction {
   return {
-    label: 'Mostrar en Carpeta',
+    label: 'Mostrar en carpeta',
     onClick: async () => {
       try {
         const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
@@ -89,37 +84,28 @@ export function createShowInFolderAction(filePath: string): ToastAction {
   };
 }
 
-/**
- * Show export success toast with "Show in Folder" button
- */
-export function showExportSuccess(_fileName: string, filePath: string, description?: string) {
-  return showSuccess('Exportación completa', {
-    description: description || `Archivo guardado en: ${filePath}`,
-    action: createShowInFolderAction(filePath),
-    duration: 7000
-  });
+/** "ventas_202510.zip · 5,000 registros de ventas". */
+export function exportedRecordsDescription(filePath: string, count: number, type: InvoiceType): string {
+  const records = `${formatCount(count)} registro${count === 1 ? '' : 's'}`;
+  return `${fileNameOf(filePath)} · ${records} de ${type === 'sales' ? 'ventas' : 'compras'}`;
 }
 
-/**
- * Show export cancelled toast
- */
+export function showExportSuccess(title: string, filePath: string, description: string) {
+  return showSuccess(title, { description, action: createShowInFolderAction(filePath) });
+}
+
 export function showExportCancelled() {
   return showInfo('Exportación cancelada');
 }
 
-/**
- * Show export error toast
- */
 export function showExportError(error: unknown) {
-  // Caso especial: SireValidationError (PVSIRE-parity).
-  // Estructura: validation.rowResults = [{ row, result: { errors: [{field, code, message}] }}]
+  // Special case: SireValidationError (PVSIRE parity).
   if (error instanceof Error && error.name === 'SireValidationError') {
     type PvsireIssue = { field: string; code: number; position?: number; message: string };
     type PvsireRowResult = { row: number; result: { ok: boolean; errors: PvsireIssue[] } };
     type PvsireValidation = { totalErrors: number; rowResults: PvsireRowResult[] };
     const validation = (error as Error & { validation?: PvsireValidation }).validation;
     if (validation && validation.totalErrors > 0) {
-      // Aplanar errores: tomar primeros 3 de filas con errores
       const lines: string[] = [];
       let count = 0;
       for (const { row, result } of validation.rowResults) {

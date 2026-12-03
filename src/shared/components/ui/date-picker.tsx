@@ -24,7 +24,6 @@ export function DatePicker({ value, onChange, placeholder = 'dd/mm/yyyy', disabl
   const [inputValue, setInputValue] = React.useState('');
   const [hasError, setHasError] = React.useState(false);
 
-  // Convert internal value (yyyy-MM-dd) to display value (dd/mm/yyyy)
   React.useEffect(() => {
     if (value) {
       const date = parse(value, 'yyyy-MM-dd', new Date());
@@ -42,27 +41,21 @@ export function DatePicker({ value, onChange, placeholder = 'dd/mm/yyyy', disabl
     const newValue = e.target.value;
     setInputValue(newValue);
 
-    // Clear validation error while typing
     setHasError(false);
 
-    // If empty, clear the date
     if (!newValue || newValue.trim() === '') {
       onChange(undefined);
       return;
     }
-
-    // Don't validate while typing - only on blur
   };
 
   const handleInputBlur = () => {
-    // Validate and parse on blur
     if (!inputValue || inputValue.trim() === '') {
       onChange(undefined);
       setHasError(false);
       return;
     }
 
-    // Try multiple formats: dd/MM/yyyy, d/M/yyyy, dd/MM/yy
     const formats = ['dd/MM/yyyy', 'd/M/yyyy', 'dd/MM/yy', 'd/M/yy'];
     let parsedDate: Date | null = null;
 
@@ -86,7 +79,6 @@ export function DatePicker({ value, onChange, placeholder = 'dd/mm/yyyy', disabl
   const handleCalendarSelect = (date: Date | undefined) => {
     if (date) {
       const formattedDate = format(date, 'yyyy-MM-dd');
-      // Always set the new date, even if it's the same
       onChange(formattedDate);
       setInputValue(format(date, 'dd/MM/yyyy'));
       setHasError(false);
