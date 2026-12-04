@@ -118,6 +118,6 @@ tax-books-manager/
 │       ├── lib/                # Import/export engines, formatters, validators
 │       └── types/              # SUNAT catalog types, invoice types
 ├── src-tauri/                  # Rust backend (Tauri app config, Cargo.toml)
-├── .github/workflows/          # CI: type-check, lint, build, security audit
+├── .github/workflows/          # CI: type-check, lint, build
 └── docs/screenshots/
 ```
